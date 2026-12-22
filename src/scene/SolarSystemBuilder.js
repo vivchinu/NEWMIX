@@ -504,12 +504,13 @@ export class SolarSystemManager {
       orbitAngle: data.initialAngle,
       orbitTiltRad,
       orbitSlotPos: new THREE.Vector3(),
-      // Interaction state: 'orbiting' | 'grabbed' | 'returning'
+      // Interaction state: 'orbiting' | 'grabbed' | 'thrown' | 'returning'
       state: 'orbiting',
       hoverLevel: 0,
       axisHoverLevel: 0,
       pokePulse: 0,
-      spinBoost: 0,
+      throwVelocityLocal: new THREE.Vector3(),
+      throwTimer: 0,
       returnProgress: 0,
       homeQuat: new THREE.Quaternion(),
       baseFade: 0,
@@ -798,48 +799,89 @@ export class SolarSystemManager {
   }
 
   /**
-   * Grabs a planet from its axis so the user can move and rotate it freely in 3D.
+   * Grabs a planet from its axis for smooth positioning without rotating it.
    */
   grabPlanet(bodyId) {
     const record = this.bodyMap.get(bodyId);
     if (!record || record.isStar) return null;
     record.state = 'grabbed';
+    record.throwTimer = 0;
+    record.throwVelocityLocal.set(0, 0, 0);
     record.returnProgress = 0;
     return record;
   }
 
   /**
-   * Moves and rotates a currently grabbed planet using world-space position & optional rotation delta.
+   * Moves a currently grabbed planet cleanly in world space (no pinch/grab rotation).
    */
-  updateGrabbedPlanetWorld(bodyId, worldPos, localDeltaQuat = null, extraSpinRate = 0) {
+  updateGrabbedPlanetWorld(bodyId, worldPos) {
     const record = this.bodyMap.get(bodyId);
     if (!record || record.state !== 'grabbed') return;
 
-    // Convert world target into SolarSystemRoot local space safely
     const localPos = this._tmpVecA.copy(worldPos);
     this.root.worldToLocal(localPos);
-    record.unit.position.lerp(localPos, 0.38);
-
-    if (localDeltaQuat) {
-      record.unit.quaternion.premultiply(localDeltaQuat).normalize();
-    }
-    if (extraSpinRate !== 0) {
-      record.spinBoost = THREE.MathUtils.clamp(record.spinBoost + extraSpinRate, -6, 6);
-    }
+    record.unit.position.lerp(localPos, 0.42);
   }
 
   /**
-   * Releases a grabbed planet, allowing it to glide smoothly back to its orbit
-   * while preserving any spin velocity the user imparted.
+   * Gently releases a grabbed planet back to its orbit without triggering info window.
    */
-  releasePlanet(bodyId, impartedSpin = 0) {
+  releasePlanet(bodyId) {
     const record = this.bodyMap.get(bodyId);
     if (!record || record.state !== 'grabbed') return;
     record.state = 'returning';
     record.returnProgress = 0;
-    if (Math.abs(impartedSpin) > 0.01) {
-      record.spinBoost = THREE.MathUtils.clamp(impartedSpin, -5.5, 5.5);
-    }
+  }
+
+  /**
+   * Throws a grabbed planet outward along worldVelocity with a brief luminous arc
+   * before it glides back to orbit, returning the ideal world-space reveal point
+   * for opening the NASA Planet Information Window.
+   */
+  throwPlanet(bodyId, worldVelocity) {
+    const record = this.bodyMap.get(bodyId);
+    if (!record || record.isStar) return null;
+
+    record.state = 'thrown';
+    record.throwTimer = 0;
+    record.pokePulse = 1.0;
+
+    // Convert world velocity into SolarSystemRoot local space (accounting for scale & root orientation)
+    const invQuat = this._tmpQuat.copy(this.root.quaternion).invert();
+    const localVel = worldVelocity
+      .clone()
+      .applyQuaternion(invQuat)
+      .divideScalar(Math.max(0.2, this.currentScale));
+    localVel.clampLength(0.45, 2.8);
+    record.throwVelocityLocal.copy(localVel);
+
+    // Spawn dual concentric holographic throw-reveal burst rings
+    this.triggerPokeEffect(bodyId);
+    const r = record.data.radius;
+    const outerRingGeo = new THREE.RingGeometry(r * 1.45, r * 1.62, 56);
+    const outerRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffdea3,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
+    record.unit.add(outerRing);
+    this.ripples.push({
+      mesh: outerRing,
+      mat: outerRingMat,
+      parent: record.unit,
+      age: 0,
+      duration: 0.95,
+    });
+
+    // Compute calm reveal point slightly ahead along throw direction in world space
+    const curWorld = new THREE.Vector3();
+    record.mesh.getWorldPosition(curWorld);
+    const dir = worldVelocity.clone().normalize();
+    return curWorld.addScaledVector(dir, 0.24);
   }
 
   /**
@@ -927,9 +969,9 @@ export class SolarSystemManager {
       isInXR ? this.defaultPosition : new THREE.Vector3(0, 1.24, -1.08)
     );
     this.root.rotation.set(0, 0, 0);
-    // Return any grabbed planets cleanly
+    // Return any grabbed or thrown planets cleanly
     for (const r of this.bodies) {
-      if (r.state === 'grabbed') {
+      if (r.state === 'grabbed' || r.state === 'thrown') {
         r.state = 'returning';
       }
     }
@@ -1001,13 +1043,13 @@ export class SolarSystemManager {
       record.unit.visible = pFade > 0.005;
 
       // Advance orbital position
-      if (!this.orbitsPaused && record.state !== 'grabbed') {
+      if (!this.orbitsPaused && record.state !== 'grabbed' && record.state !== 'thrown') {
         record.orbitAngle += dt * record.data.orbitSpeed * this.timeScale;
       }
       this._computeOrbitSlot(record, record.orbitSlotPos);
       record.slotMarker.position.copy(record.orbitSlotPos);
 
-      // Update planet world-local positioning based on grab state
+      // Update planet world-local positioning based on grab / throw state
       if (record.state === 'orbiting') {
         record.unit.position.copy(record.orbitSlotPos);
         record.unit.quaternion.slerp(record.homeQuat, Math.min(1, dt * 6.0));
@@ -1018,8 +1060,20 @@ export class SolarSystemManager {
         record.tetherMat.opacity = THREE.MathUtils.lerp(record.tetherMat.opacity, 0.72 * pFade, Math.min(1, dt * 10));
         record.slotMarkerMat.opacity = THREE.MathUtils.lerp(record.slotMarkerMat.opacity, 0.75 * pFade, Math.min(1, dt * 10));
         record.slotMarker.rotation.z = elapsed * 1.5;
+      } else if (record.state === 'thrown') {
+        record.throwTimer += dt;
+        record.unit.position.addScaledVector(record.throwVelocityLocal, dt);
+        // Silky space drag slows the tossed planet smoothly before gliding home
+        const drag = Math.exp(-dt * 4.4);
+        record.throwVelocityLocal.multiplyScalar(drag);
+        this._updateTetherCurve(record);
+        record.tetherMat.opacity = THREE.MathUtils.lerp(record.tetherMat.opacity, 0.85 * pFade, Math.min(1, dt * 12));
+        record.slotMarkerMat.opacity = THREE.MathUtils.lerp(record.slotMarkerMat.opacity, 0.8 * pFade, Math.min(1, dt * 12));
+        if (record.throwTimer >= 0.44 || record.throwVelocityLocal.length() < 0.08) {
+          record.state = 'returning';
+        }
       } else if (record.state === 'returning') {
-        record.unit.position.lerp(record.orbitSlotPos, Math.min(1, dt * 4.5));
+        record.unit.position.lerp(record.orbitSlotPos, Math.min(1, dt * 4.2));
         record.unit.quaternion.slerp(record.homeQuat, Math.min(1, dt * 4.5));
         this._updateTetherCurve(record);
         const dist = record.unit.position.distanceTo(record.orbitSlotPos);
@@ -1033,9 +1087,8 @@ export class SolarSystemManager {
         }
       }
 
-      // Spin planet smoothly around its tilted axial pole (plus user-imparted spin momentum!)
-      record.spinBoost = THREE.MathUtils.lerp(record.spinBoost, 0, Math.min(1, dt * 1.2));
-      record.spinGroup.rotation.y += dt * (record.data.rotationSpeed + record.spinBoost);
+      // Gentle natural diurnal spin around the planet's axis (no pinch/grab-driven rotation)
+      record.spinGroup.rotation.y += dt * record.data.rotationSpeed;
 
       // Apply fade-in/fade-out opacities
       record.planetMat.opacity = pFade;

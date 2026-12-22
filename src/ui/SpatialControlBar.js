@@ -22,7 +22,7 @@ export class SpatialControlBar {
     this.scene.add(this.group);
 
     this.visibleInXR = true;
-    this.statusText = 'MIDDLE PINCH: ZOOM  ·  PINCH AXIS: GRAB PLANET  ·  POKE: NASA INFO';
+    this.statusText = 'MIDDLE PINCH: ZOOM  ·  GRAB & THROW PLANET: NASA INFO  ·  POKE: INFO';
 
     this.buttons = [
       { id: 'fade', label: 'FADE OUT', active: false },

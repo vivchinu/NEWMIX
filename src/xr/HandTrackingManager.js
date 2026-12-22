@@ -36,14 +36,18 @@ const ALL_JOINTS = [
   'pinky-finger-metacarpal', 'pinky-finger-proximal', 'pinky-finger-intermediate', 'pinky-finger-distal', 'pinky-finger-tip',
 ];
 
+// World-space release speed (m/s) needed to count as throwing a planet away
+const HAND_THROW_SPEED_THRESHOLD = 0.52;
+const CONTROLLER_THROW_SPEED_THRESHOLD = 0.58;
+
 /**
  * HandTrackingManager — Meta Quest 3 WebXR Hand Tracking + Controller Fallback Engine.
  *
  * Gestures (engineered with hysteresis & tracking-loss resilience):
- *  1. MIDDLE PINCH (thumb + middle tip)      -> Zoom In / Zoom Out (1-hand push/pull/lift OR 2-hand spread/pinch)
- *  2. INDEX PINCH on Planet Axis Pole        -> Grab Planet off its orbit & rotate freely in 3D
- *  3. FIST GRIP or INDEX PINCH in open space -> Grab, move & rotate the whole Solar System in your room
- *  4. EXTENDED INDEX FINGERTIP POKE          -> Poke any planet for 3D NASA Info Card, or poke MR dock buttons
+ *  1. MIDDLE PINCH (thumb + middle tip)      -> Zoom In / Zoom Out (1-hand lift/pull OR 2-hand spread/pinch)
+ *  2. INDEX PINCH on Planet / Axis Pole      -> Grab Planet smoothly (no rotation) · THROW IT AWAY to open the NASA Info Window!
+ *  3. FIST GRIP or INDEX PINCH in open space -> Grab & reposition the whole Solar System smoothly (no pinch rotation)
+ *  4. EXTENDED INDEX FINGERTIP POKE          -> Poke any planet for NASA Info Window, or poke 3D dock/panel buttons
  */
 export class HandTrackingManager {
   constructor(renderer, scene, camera, solarSystem, hologramPanel, spatialDock, audio, callbacks = {}) {
@@ -68,34 +72,26 @@ export class HandTrackingManager {
       initialScale: 1.0,
     };
 
-    // Shared two-hand solar system grab/rotate state
+    // Shared two-hand solar system translation state (no unintended rotation)
     this.twoHandSystemGrab = {
       active: false,
       prevMid: new THREE.Vector3(),
-      prevDir: new THREE.Vector3(),
     };
 
-    // Visual zoom tether beam between both hands during two-hand middle-pinch zoom
     this._buildZoomVisuals();
 
-    // Initialize both XR hands (0 & 1) and controllers (0 & 1)
     for (let i = 0; i < 2; i++) {
       this._initHand(i);
       this._initController(i);
     }
 
-    // Reusable scratch objects
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
     this._vC = new THREE.Vector3();
     this._camPos = new THREE.Vector3();
-    this._qA = new THREE.Quaternion();
-    this._qB = new THREE.Quaternion();
-    this._qInvRoot = new THREE.Quaternion();
   }
 
   _buildZoomVisuals() {
-    // Glowing zoom beam between two middle-pinching hands
     const beamGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(),
       new THREE.Vector3(),
@@ -112,7 +108,6 @@ export class HandTrackingManager {
     this.zoomBeam.visible = false;
     this.scene.add(this.zoomBeam);
 
-    // Floating scale badge sprite right between pinching hands or above single pinch
     this.scaleCanvas = document.createElement('canvas');
     this.scaleCanvas.width = 256;
     this.scaleCanvas.height = 96;
@@ -165,7 +160,6 @@ export class HandTrackingManager {
     const xrHand = this.renderer.xr.getHand(index);
     this.scene.add(xrHand);
 
-    // Subtle MR-friendly luminous hand visuals (never obscures your real hands in Quest 3 passthrough!)
     const visGroup = new THREE.Group();
     visGroup.visible = false;
     this.scene.add(visGroup);
@@ -239,35 +233,28 @@ export class HandTrackingManager {
       jointInstanced,
       jointMat,
       boneMat,
-      // Gesture states (with hysteresis)
       isMiddlePinching: false,
       isIndexPinching: false,
       isFistGrabbing: false,
       middlePinchStrength: 0,
       indexPinchStrength: 0,
-      // Single-hand middle-pinch zoom anchor
       singleZoomActive: false,
       zoomAnchorPos: new THREE.Vector3(),
       zoomAnchorHeadDist: 0.4,
       zoomAnchorScale: 1.0,
-      // Active grab ownership
       grabMode: 'none', // 'none' | 'planet' | 'system'
       grabbedPlanetId: null,
       grabOffsetWorld: new THREE.Vector3(),
       prevHandPos: new THREE.Vector3(),
-      prevHandQuat: new THREE.Quaternion(),
-      lastSpinVelocity: 0,
-      // Poke debouncing
+      // Rolling velocity sample buffer (~110ms window) for reliable throw detection!
+      throwSamples: [],
       lastPokeTime: 0,
       lastPokedKey: null,
-      // Tracking loss resilience
       lostTime: 0,
-      // Cached world positions for current frame
       thumbTip: new THREE.Vector3(),
       indexTip: new THREE.Vector3(),
       middleTip: new THREE.Vector3(),
       wristPos: new THREE.Vector3(),
-      wristQuat: new THREE.Quaternion(),
       indexPinchPoint: new THREE.Vector3(),
       middlePinchPoint: new THREE.Vector3(),
       tracked: false,
@@ -282,16 +269,12 @@ export class HandTrackingManager {
       state.connected = false;
       state.tracked = false;
       state.visGroup.visible = false;
-      this._releaseHandGrabs(state);
+      this._releaseHandGrabs(state, false);
     });
 
     this.hands.push(state);
   }
 
-  /**
-   * Quest Touch Plus Controller fallback so users holding controllers can also
-   * poke planets, grab axes/solar system, and zoom with thumbstick.
-   */
   _initController(index) {
     const controller = this.renderer.xr.getController(index);
     this.scene.add(controller);
@@ -321,12 +304,11 @@ export class HandTrackingManager {
       grabMode: 'none',
       grabbedPlanetId: null,
       prevPos: new THREE.Vector3(),
-      prevQuat: new THREE.Quaternion(),
+      throwSamples: [],
     };
 
     controller.addEventListener('connected', (e) => {
       ctrlState.inputSource = e.data;
-      // Only show controller ray for physical controllers (NOT bare hands, which have .hand)
       ctrlState.isGamepadController = !e.data?.hand;
       rayLine.visible = ctrlState.isGamepadController;
     });
@@ -340,6 +322,7 @@ export class HandTrackingManager {
         ctrlState.grabbedPlanetId = null;
       }
       ctrlState.grabMode = 'none';
+      ctrlState.throwSamples = [];
     });
 
     controller.addEventListener('selectstart', () => {
@@ -358,6 +341,66 @@ export class HandTrackingManager {
     });
 
     this.controllers.push(ctrlState);
+  }
+
+  _recordThrowSample(samples, worldPos) {
+    const now = performance.now();
+    samples.push({ t: now, pos: worldPos.clone() });
+    // Keep last ~140ms of samples
+    while (samples.length > 2 && now - samples[0].t > 140) {
+      samples.shift();
+    }
+  }
+
+  /**
+   * Computes peak & trailing throw velocity (m/s) over the recent ~120ms window
+   * so brief deceleration right before fingers open still cleanly registers a throw.
+   */
+  _computeThrowVelocity(samples) {
+    if (!samples || samples.length < 2) return new THREE.Vector3();
+
+    const newest = samples[samples.length - 1];
+    let bestVel = new THREE.Vector3();
+    let bestSpeed = 0;
+
+    // 1. Overall trailing window velocity
+    const oldest = samples[0];
+    const totalDt = (newest.t - oldest.t) / 1000;
+    if (totalDt > 0.015) {
+      const avgVel = newest.pos.clone().sub(oldest.pos).divideScalar(totalDt);
+      const s = avgVel.length();
+      if (s > bestSpeed) {
+        bestSpeed = s;
+        bestVel.copy(avgVel);
+      }
+    }
+
+    // 2. Peak 2-sample segment velocity within last 110ms (catches crisp wrist flicks!)
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1];
+      const b = samples[i];
+      if (newest.t - b.t > 110) continue;
+      const segDt = (b.t - a.t) / 1000;
+      if (segDt < 0.008) continue;
+      const v = b.pos.clone().sub(a.pos).divideScalar(segDt);
+      const s = v.length();
+      if (s > bestSpeed) {
+        bestSpeed = s;
+        bestVel.copy(v);
+      }
+    }
+
+    return bestVel;
+  }
+
+  _triggerPlanetThrowReveal(bodyId, worldVelocity) {
+    const rec = this.solarSystem.getBodyById(bodyId);
+    if (!rec) return;
+    const revealWorldPos = this.solarSystem.throwPlanet(bodyId, worldVelocity);
+    this.audio.playThrowReveal(rec.index);
+    this.hologramPanel.showForBody(rec, false, revealWorldPos);
+    this.callbacks.onPlanetPoked?.(rec, true);
+    this._setStatus(`THREW ${rec.data.name.toUpperCase()} — NASA OBSERVATORY WINDOW OPEN`);
   }
 
   _getControllerHits(ctrlState) {
@@ -393,7 +436,8 @@ export class HandTrackingManager {
   _onControllerSqueezeStart(ctrlState) {
     ctrlState.squeezing = true;
     ctrlState.controller.getWorldPosition(ctrlState.prevPos);
-    ctrlState.controller.getWorldQuaternion(ctrlState.prevQuat);
+    ctrlState.throwSamples = [];
+    this._recordThrowSample(ctrlState.throwSamples, ctrlState.prevPos);
 
     const hits = this._getControllerHits(ctrlState);
     const axisHit = hits.find((h) => h.object.userData?.kind === 'axis' || h.object.userData?.kind === 'planet');
@@ -403,26 +447,32 @@ export class HandTrackingManager {
       ctrlState.grabbedPlanetId = id;
       this.solarSystem.grabPlanet(id);
       this.audio.playGrab(true);
-      this._setStatus(`GRABBING ${id.toUpperCase()} BY AXIS — ROTATE WRIST TO INSPECT`);
+      this._setStatus(`HOLDING ${id.toUpperCase()} — THROW IT AWAY TO OPEN NASA INFO`);
     } else {
       ctrlState.grabMode = 'system';
       this.solarSystem.systemGrabbed = true;
       this.audio.playGrab(false);
-      this._setStatus('GRABBING SOLAR SYSTEM — MOVE & ROTATE IN YOUR ROOM');
+      this._setStatus('MOVING SOLAR SYSTEM IN YOUR ROOM');
     }
   }
 
   _onControllerSqueezeEnd(ctrlState) {
     ctrlState.squeezing = false;
     if (ctrlState.grabMode === 'planet' && ctrlState.grabbedPlanetId) {
-      this.solarSystem.releasePlanet(ctrlState.grabbedPlanetId);
+      const vel = this._computeThrowVelocity(ctrlState.throwSamples);
+      if (vel.length() >= CONTROLLER_THROW_SPEED_THRESHOLD) {
+        this._triggerPlanetThrowReveal(ctrlState.grabbedPlanetId, vel);
+      } else {
+        this.solarSystem.releasePlanet(ctrlState.grabbedPlanetId);
+        this.audio.playRelease();
+      }
       ctrlState.grabbedPlanetId = null;
-      this.audio.playRelease();
     } else if (ctrlState.grabMode === 'system') {
       this.solarSystem.systemGrabbed = false;
       this.audio.playRelease();
     }
     ctrlState.grabMode = 'none';
+    ctrlState.throwSamples = [];
   }
 
   _triggerPlanetPoke(bodyId) {
@@ -434,8 +484,8 @@ export class HandTrackingManager {
     this.callbacks.onPlanetPoked?.(rec, opened);
     this._setStatus(
       opened
-        ? `NASA DATA: ${rec.data.name.toUpperCase()} · POKE BUTTONS OR GRAB AXIS TO ROTATE`
-        : 'MIDDLE PINCH: ZOOM  ·  PINCH AXIS: GRAB PLANET  ·  POKE: NASA INFO'
+        ? `NASA OBSERVATORY: ${rec.data.name.toUpperCase()} · POKE BUTTONS OR THROW ANOTHER PLANET`
+        : 'MIDDLE PINCH: ZOOM · GRAB & THROW PLANET: NASA WINDOW · POKE: INFO'
     );
   }
 
@@ -444,13 +494,19 @@ export class HandTrackingManager {
     this.callbacks.onStatusText?.(text);
   }
 
-  _releaseHandGrabs(h) {
+  _releaseHandGrabs(h, allowThrow = true) {
     if (h.grabMode === 'planet' && h.grabbedPlanetId) {
-      this.solarSystem.releasePlanet(h.grabbedPlanetId, h.lastSpinVelocity);
+      const vel = allowThrow ? this._computeThrowVelocity(h.throwSamples) : new THREE.Vector3();
+      if (allowThrow && vel.length() >= HAND_THROW_SPEED_THRESHOLD) {
+        this._triggerPlanetThrowReveal(h.grabbedPlanetId, vel);
+      } else {
+        this.solarSystem.releasePlanet(h.grabbedPlanetId);
+        this.audio.playRelease();
+      }
       h.grabbedPlanetId = null;
-      this.audio.playRelease();
     }
     h.grabMode = 'none';
+    h.throwSamples = [];
     h.singleZoomActive = false;
     h.isMiddlePinching = false;
     h.isIndexPinching = false;
@@ -465,10 +521,6 @@ export class HandTrackingManager {
     this.solarSystem.systemGrabbed = anySys;
   }
 
-  /**
-   * Reads live 25-joint WebXR hand pose, updates subtle MR constellation visuals,
-   * and evaluates middle-pinch, index-pinch, and fist-grab gestures with hysteresis.
-   */
   _sampleHand(h, dt) {
     const joints = h.xrHand.joints;
     const wrist = joints?.['wrist'];
@@ -486,9 +538,9 @@ export class HandTrackingManager {
       h.tracked = false;
       h.visGroup.visible = false;
       h.lostTime += dt;
-      // Tolerate brief optical occlusion (< 0.35s) before gracefully releasing grabs
       if (h.lostTime > 0.35 && (h.grabMode !== 'none' || h.singleZoomActive)) {
-        this._releaseHandGrabs(h);
+        // If user flicked hand fast out of tracking volume while holding a planet, still check throw!
+        this._releaseHandGrabs(h, true);
       }
       return;
     }
@@ -501,7 +553,6 @@ export class HandTrackingManager {
     indexTip.getWorldPosition(h.indexTip);
     middleTip.getWorldPosition(h.middleTip);
     wrist.getWorldPosition(h.wristPos);
-    wrist.getWorldQuaternion(h.wristQuat);
 
     h.indexPinchPoint.copy(h.thumbTip).add(h.indexTip).multiplyScalar(0.5);
     h.middlePinchPoint.copy(h.thumbTip).add(h.middleTip).multiplyScalar(0.5);
@@ -509,11 +560,10 @@ export class HandTrackingManager {
     const dIndex = h.thumbTip.distanceTo(h.indexTip);
     const dMiddle = h.thumbTip.distanceTo(h.middleTip);
 
-    // Normalized pinch proximity for crisp visual feedback before lock-in
     h.indexPinchStrength = THREE.MathUtils.clamp(1 - (dIndex - 0.02) / 0.055, 0, 1);
     h.middlePinchStrength = THREE.MathUtils.clamp(1 - (dMiddle - 0.02) / 0.055, 0, 1);
 
-    // 1. MIDDLE PINCH detection (Thumb + Middle Finger) — dedicated Zoom In / Zoom Out!
+    // 1. MIDDLE PINCH detection (Thumb + Middle Finger) — dedicated Zoom In / Zoom Out
     const middleEngage = dMiddle < 0.029 && dMiddle <= dIndex + 0.008;
     const middleRelease = dMiddle > 0.044;
     if (!h.isMiddlePinching && middleEngage && h.grabMode === 'none') {
@@ -522,7 +572,7 @@ export class HandTrackingManager {
       h.isMiddlePinching = false;
     }
 
-    // 2. INDEX PINCH detection (Thumb + Index Finger) — Grab Planet Axis or Solar System
+    // 2. INDEX PINCH detection (Thumb + Index Finger) — Grab Planet Axis or Move Solar System
     const indexEngage = dIndex < 0.026 && !h.isMiddlePinching && dIndex < dMiddle + 0.003;
     const indexRelease = dIndex > 0.039;
     if (!h.isIndexPinching && indexEngage) {
@@ -531,7 +581,7 @@ export class HandTrackingManager {
       h.isIndexPinching = false;
     }
 
-    // 3. FIST / PALM GRAB detection (curling 4 fingers into palm) — Grab Solar System
+    // 3. FIST / PALM GRAB detection — Grab & Move Solar System
     const ringTip = joints?.['ring-finger-tip'];
     const pinkyTip = joints?.['pinky-finger-tip'];
     const palmRef = joints?.['middle-finger-metacarpal'] || wrist;
@@ -550,14 +600,12 @@ export class HandTrackingManager {
     }
     h.isFistGrabbing = isFist;
 
-    // Update subtle Mixed Reality luminous hand visuals
     this._updateHandVisuals(h, joints);
   }
 
   _updateHandVisuals(h, joints) {
     this.camera.getWorldPosition(this._camPos);
 
-    // Index fingertip poke halo
     h.indexTipRing.position.copy(h.indexTip);
     h.indexTipRing.lookAt(this._camPos);
     const pokeScale = h.isIndexPinching ? 0.65 : 1.0 + h.indexPinchStrength * 0.25;
@@ -566,7 +614,6 @@ export class HandTrackingManager {
       h.grabMode === 'planet' ? 0xffe0a0 : h.isIndexPinching ? 0x6ce3ff : 0x8cd2ff
     );
 
-    // Middle-pinch zoom ring reticle
     h.middlePinchRing.position.copy(h.middlePinchPoint);
     h.middlePinchRing.lookAt(this._camPos);
     const showMid = h.isMiddlePinching || h.middlePinchStrength > 0.35;
@@ -577,7 +624,6 @@ export class HandTrackingManager {
       : 0;
     h.middlePinchRing.scale.setScalar(h.isMiddlePinching ? 1.45 : 0.85 + h.middlePinchStrength * 0.4);
 
-    // Update joint beads & faint constellation bones
     const dummy = new THREE.Object3D();
     for (let i = 0; i < ALL_JOINTS.length; i++) {
       const j = joints[ALL_JOINTS[i]];
@@ -613,9 +659,6 @@ export class HandTrackingManager {
     h.boneLines.geometry.attributes.position.needsUpdate = true;
   }
 
-  /**
-   * Main per-frame XR update called inside the Three.js WebXR animation loop.
-   */
   update(dt, elapsed, isInXR) {
     if (!isInXR) {
       this.zoomBeam.visible = false;
@@ -624,21 +667,13 @@ export class HandTrackingManager {
       return;
     }
 
-    // 1. Sample both XR hands
     for (const h of this.hands) {
       this._sampleHand(h, dt);
     }
 
-    // 2. Process MIDDLE PINCH ZOOM (highest priority when zooming!)
     this._processMiddlePinchZoom();
-
-    // 3. Process PLANET AXIS GRAB & SOLAR SYSTEM GRAB (when not zooming)
-    this._processGrabs(dt);
-
-    // 4. Process FINGERTIP POKE (for Planets + 3D NASA Info Panel + Spatial Control Dock)
+    this._processGrabs();
     this._processPokes();
-
-    // 5. Process Quest Touch Plus controller continuous grab & thumbstick zoom
     this._processControllers(dt);
   }
 
@@ -652,7 +687,6 @@ export class HandTrackingManager {
     this.camera.getWorldPosition(this._camPos);
 
     if (bothMiddle) {
-      // Cancel any single-hand zoom anchors cleanly
       h0.singleZoomActive = false;
       h1.singleZoomActive = false;
 
@@ -668,7 +702,6 @@ export class HandTrackingManager {
       const newScale = this.solarSystem.setTargetScale(this.twoHandZoom.initialScale * ratio);
       this.audio.playZoomPulse(this.solarSystem.getNormalizedScale());
 
-      // Draw luminous beam & scale readout right between both hands
       const posAttr = this.zoomBeam.geometry.attributes.position;
       posAttr.setXYZ(0, h0.middlePinchPoint.x, h0.middlePinchPoint.y, h0.middlePinchPoint.z);
       posAttr.setXYZ(1, h1.middlePinchPoint.x, h1.middlePinchPoint.y, h1.middlePinchPoint.z);
@@ -699,7 +732,6 @@ export class HandTrackingManager {
         this.audio.playGrab(false);
       }
 
-      // Intuitive 1-hand middle-pinch zoom: lift UP or pull CLOSER -> Zoom IN; lower or push AWAY -> Zoom OUT
       const deltaY = activeHand.middlePinchPoint.y - activeHand.zoomAnchorPos.y;
       const deltaPull = activeHand.zoomAnchorHeadDist - headDist;
       const zoomDriver = deltaY * 1.15 + deltaPull * 0.85;
@@ -717,13 +749,13 @@ export class HandTrackingManager {
     this.scaleSprite.visible = false;
   }
 
-  _processGrabs(dt) {
+  _processGrabs() {
     if (this.twoHandZoom.active) return;
 
     for (const h of this.hands) {
       if (!h.tracked || h.isMiddlePinching) continue;
 
-      // Hover glow on nearby planet axis poles BEFORE pinching!
+      // Hover glow on nearby planet axis poles BEFORE pinching
       const nearAxis = this.solarSystem.findNearestAxisHandle(
         h.indexPinchPoint,
         0.135 * Math.max(0.8, Math.min(1.6, this.solarSystem.currentScale))
@@ -737,12 +769,12 @@ export class HandTrackingManager {
 
       // START GRAB
       if (h.grabMode === 'none' && (wantsPinchGrab || wantsFistGrab)) {
-        // Priority 1: Grabbing a Planet from its Axis Pole (index pinch near axis or planet body!)
+        // Priority 1: Grab a Planet from its Axis Pole or body (no rotation — throw away to open NASA info!)
         if (wantsPinchGrab) {
-          const grabRadius = 0.125 * Math.max(0.75, Math.min(1.6, this.solarSystem.currentScale));
+          const grabRadius = 0.13 * Math.max(0.75, Math.min(1.6, this.solarSystem.currentScale));
           const axisTarget = this.solarSystem.findNearestAxisHandle(h.indexPinchPoint, grabRadius);
           const bodyTarget = !axisTarget
-            ? this.solarSystem.findNearestBodyTouch(h.indexPinchPoint, 0.048)
+            ? this.solarSystem.findNearestBodyTouch(h.indexPinchPoint, 0.052)
             : null;
           const chosen = axisTarget?.record || (bodyTarget && !bodyTarget.record.isStar ? bodyTarget.record : null);
 
@@ -751,40 +783,48 @@ export class HandTrackingManager {
             h.grabbedPlanetId = chosen.id;
             chosen.mesh.getWorldPosition(this._vA);
             h.grabOffsetWorld.subVectors(this._vA, h.indexPinchPoint);
-            // Pull offset smoothly closer to pinch point so planet sits naturally between thumb & index
             h.grabOffsetWorld.clampLength(0, chosen.data.radius * this.solarSystem.currentScale * 1.15);
             h.prevHandPos.copy(h.indexPinchPoint);
-            h.prevHandQuat.copy(h.wristQuat);
-            h.lastSpinVelocity = 0;
+            h.throwSamples = [];
+            this._recordThrowSample(h.throwSamples, h.indexPinchPoint);
 
             this.solarSystem.grabPlanet(chosen.id);
             this.audio.playGrab(true);
-            this._setStatus(`HOLDING ${chosen.data.name.toUpperCase()} BY ITS AXIS — ROTATE WRIST TO SPIN`);
+            this._setStatus(`HOLDING ${chosen.data.name.toUpperCase()} — THROW IT AWAY TO OPEN NASA INFO`);
             continue;
           }
         }
 
-        // Priority 2: Grab the entire Solar System (Fist grip anywhere OR Index pinch in solar-system volume)
+        // Priority 2: Grab & reposition the Solar System smoothly (no pinch rotation!)
         const distToSystem = h.wristPos.distanceTo(this.solarSystem.root.position);
         const sysReach = Math.max(1.85, 1.55 * this.solarSystem.currentScale);
         if (distToSystem < sysReach) {
           h.grabMode = 'system';
           const grabPt = wantsFistGrab ? h.wristPos : h.indexPinchPoint;
           h.prevHandPos.copy(grabPt);
-          h.prevHandQuat.copy(h.wristQuat);
           this._refreshSystemGrabFlag();
           this.audio.playGrab(false);
-          this._setStatus('SOLAR SYSTEM GRABBED — MOVE OR ROTATE AROUND YOUR ROOM');
+          this._setStatus('SOLAR SYSTEM GRABBED — MOVE FREELY IN YOUR ROOM');
         }
       }
 
       // RELEASE GRAB
       if (h.grabMode === 'planet' && !wantsPinchGrab) {
-        this.solarSystem.releasePlanet(h.grabbedPlanetId, h.lastSpinVelocity);
+        const vel = this._computeThrowVelocity(h.throwSamples);
+        const speed = vel.length();
+        const planetId = h.grabbedPlanetId;
         h.grabbedPlanetId = null;
         h.grabMode = 'none';
-        this.audio.playRelease();
-        this._setStatus('PLANET RETURNING TO ORBIT · MIDDLE PINCH TO ZOOM');
+        h.throwSamples = [];
+
+        if (speed >= HAND_THROW_SPEED_THRESHOLD) {
+          // User threw the planet away -> kinetic comet arc + open immersive NASA Info Window!
+          this._triggerPlanetThrowReveal(planetId, vel);
+        } else {
+          this.solarSystem.releasePlanet(planetId);
+          this.audio.playRelease();
+          this._setStatus('PLANET RETURNING TO ORBIT · THROW A PLANET TO OPEN NASA INFO');
+        }
       } else if (h.grabMode === 'system' && !wantsPinchGrab && !wantsFistGrab) {
         h.grabMode = 'none';
         this._refreshSystemGrabFlag();
@@ -792,87 +832,41 @@ export class HandTrackingManager {
       }
     }
 
-    // CONTINUE ACTIVE PLANET GRABS
+    // CONTINUE ACTIVE PLANET GRABS (Pure clean translation — ZERO rotation!)
     for (const h of this.hands) {
       if (!h.tracked || h.grabMode !== 'planet' || !h.grabbedPlanetId) continue;
 
       const targetWorldPos = this._vA.copy(h.indexPinchPoint).add(h.grabOffsetWorld);
-
-      // Compute wrist delta rotation in solarSystem.root local space so user rotates planet freely in 3D!
-      this._qA.copy(h.prevHandQuat).invert();
-      this._qB.copy(h.wristQuat).multiply(this._qA); // world delta rotation
-
-      this.solarSystem.root.getWorldQuaternion(this._qInvRoot);
-      const rootQ = this._qInvRoot.clone();
-      this._qInvRoot.invert();
-      // Local delta = rootQ^-1 * worldDelta * rootQ
-      const localDelta = this._qInvRoot.clone().multiply(this._qB).multiply(rootQ);
-
-      // Extract subtle spin angular velocity for juicy release momentum
-      const angle = 2 * Math.acos(THREE.MathUtils.clamp(localDelta.w, -1, 1));
-      if (dt > 0.001 && angle > 0.001) {
-        const sign = localDelta.y >= 0 ? 1 : -1;
-        h.lastSpinVelocity = THREE.MathUtils.lerp(
-          h.lastSpinVelocity,
-          sign * Math.min(5, angle / dt * 0.45),
-          0.35
-        );
-      }
-
-      this.solarSystem.updateGrabbedPlanetWorld(h.grabbedPlanetId, targetWorldPos, localDelta);
+      this.solarSystem.updateGrabbedPlanetWorld(h.grabbedPlanetId, targetWorldPos);
+      this._recordThrowSample(h.throwSamples, h.indexPinchPoint);
       h.prevHandPos.copy(h.indexPinchPoint);
-      h.prevHandQuat.copy(h.wristQuat);
     }
 
-    // CONTINUE SOLAR SYSTEM GRAB (1-Hand or 2-Hand!)
+    // CONTINUE SOLAR SYSTEM GRAB (Pure smooth translation — ZERO rotation on pinch/grab!)
     const sysHands = this.hands.filter((h) => h.tracked && h.grabMode === 'system');
     if (sysHands.length === 2) {
       const p0 = sysHands[0].isFistGrabbing ? sysHands[0].wristPos : sysHands[0].indexPinchPoint;
       const p1 = sysHands[1].isFistGrabbing ? sysHands[1].wristPos : sysHands[1].indexPinchPoint;
       const mid = this._vA.copy(p0).add(p1).multiplyScalar(0.5);
-      const dir = this._vB.subVectors(p1, p0).normalize();
 
       if (!this.twoHandSystemGrab.active) {
         this.twoHandSystemGrab.active = true;
         this.twoHandSystemGrab.prevMid.copy(mid);
-        this.twoHandSystemGrab.prevDir.copy(dir);
       } else {
-        // Translate by midpoint movement
         this._vC.subVectors(mid, this.twoHandSystemGrab.prevMid);
         this.solarSystem.root.position.add(this._vC);
-
-        // Rotate whole Solar System following two-hand steering vector!
-        this._qA.setFromUnitVectors(this.twoHandSystemGrab.prevDir, dir);
-        this.solarSystem.root.quaternion.premultiply(this._qA).normalize();
-
         this.twoHandSystemGrab.prevMid.copy(mid);
-        this.twoHandSystemGrab.prevDir.copy(dir);
       }
       sysHands[0].prevHandPos.copy(p0);
-      sysHands[0].prevHandQuat.copy(sysHands[0].wristQuat);
       sysHands[1].prevHandPos.copy(p1);
-      sysHands[1].prevHandQuat.copy(sysHands[1].wristQuat);
     } else {
       this.twoHandSystemGrab.active = false;
       if (sysHands.length === 1) {
         const h = sysHands[0];
         const curPos = h.isFistGrabbing ? h.wristPos : h.indexPinchPoint;
-        // Smooth 6-DoF translation of the whole Solar System in your room
         this._vA.subVectors(curPos, h.prevHandPos);
         this.solarSystem.root.position.add(this._vA);
-
-        // Smooth gentle wrist rotation of the whole Solar System
-        this._qA.copy(h.prevHandQuat).invert();
-        this._qB.copy(h.wristQuat).multiply(this._qA);
-        const damped = new THREE.Quaternion().slerpQuaternions(
-          new THREE.Quaternion(),
-          this._qB,
-          0.65
-        );
-        this.solarSystem.root.quaternion.premultiply(damped).normalize();
-
         h.prevHandPos.copy(curPos);
-        h.prevHandQuat.copy(h.wristQuat);
       }
     }
   }
@@ -893,7 +887,6 @@ export class HandTrackingManager {
 
       const tip = h.indexTip;
 
-      // 1. Check 3D NASA Info Panel buttons first
       const panelBtn = this.hologramPanel.checkFingertipPoke(tip);
       if (panelBtn) {
         this.hologramPanel.setButtonHover(panelBtn);
@@ -907,7 +900,6 @@ export class HandTrackingManager {
         continue;
       }
 
-      // 2. Check Floating Spatial MR Control Bar buttons
       const dockBtn = this.spatialDock.checkFingertipPoke(tip);
       if (dockBtn) {
         this.spatialDock.setButtonHover(dockBtn);
@@ -921,7 +913,6 @@ export class HandTrackingManager {
         continue;
       }
 
-      // 3. Check direct fingertip POKE on any Planet (or Sun)!
       const bodyTouch = this.solarSystem.findNearestBodyTouch(tip, 0.036);
       if (bodyTouch) {
         bodyTouch.record.hoverLevel = 1.0;
@@ -931,7 +922,6 @@ export class HandTrackingManager {
           h.lastPokedKey = key;
           this._triggerPlanetPoke(bodyTouch.record.id);
         } else if (now - h.lastPokeTime > 1200) {
-          // Allow intentional re-poke to toggle close after 1.2s
           h.lastPokeTime = now;
           h.lastPokedKey = key;
           this._triggerPlanetPoke(bodyTouch.record.id);
@@ -939,7 +929,6 @@ export class HandTrackingManager {
         continue;
       }
 
-      // Reset poke key once fingertip pulls cleanly away from targets
       if (h.lastPokedKey) {
         h.lastPokedKey = null;
       }
@@ -950,7 +939,6 @@ export class HandTrackingManager {
     for (const c of this.controllers) {
       if (!c.isGamepadController) continue;
 
-      // Hover highlights via controller ray
       const hits = this._getControllerHits(c);
       if (hits.length) {
         const u = hits[0].object.userData;
@@ -965,7 +953,6 @@ export class HandTrackingManager {
         }
       }
 
-      // Thumbstick Y zoom fallback when using Touch Plus controllers
       const gp = c.inputSource?.gamepad;
       if (gp && gp.axes && gp.axes.length >= 4) {
         const stickY = -gp.axes[3];
@@ -976,30 +963,25 @@ export class HandTrackingManager {
         }
       }
 
-      // Continuous squeeze grab
       if (c.squeezing && c.grabMode !== 'none') {
         const curPos = this._vA;
-        const curQuat = this._qA;
         c.controller.getWorldPosition(curPos);
-        c.controller.getWorldQuaternion(curQuat);
-
         const deltaPos = this._vB.subVectors(curPos, c.prevPos);
-        const deltaQuat = this._qB.copy(curQuat).multiply(c.prevQuat.clone().invert());
 
         if (c.grabMode === 'system') {
+          // Pure translation, zero rotation on grab
           this.solarSystem.root.position.add(deltaPos);
-          this.solarSystem.root.quaternion.premultiply(deltaQuat).normalize();
         } else if (c.grabMode === 'planet' && c.grabbedPlanetId) {
           const rec = this.solarSystem.getBodyById(c.grabbedPlanetId);
           if (rec) {
             rec.mesh.getWorldPosition(this._vC);
             this._vC.add(deltaPos);
-            this.solarSystem.updateGrabbedPlanetWorld(c.grabbedPlanetId, this._vC, deltaQuat);
+            this.solarSystem.updateGrabbedPlanetWorld(c.grabbedPlanetId, this._vC);
+            this._recordThrowSample(c.throwSamples, curPos);
           }
         }
 
         c.prevPos.copy(curPos);
-        c.prevQuat.copy(curQuat);
       }
     }
   }

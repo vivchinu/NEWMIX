@@ -68,7 +68,7 @@ class MixedRealitySolarApp {
     this.cosmos = new CosmicEnvironment(this.scene, this.textureLoader);
     this.solarSystem = new SolarSystemManager(this.scene, this.textureLoader);
 
-    this.hologramPanel = new HologramInfoPanel(this.scene, {
+    this.hologramPanel = new HologramInfoPanel(this.scene, this.textureLoader, {
       onPhotoCycle: () => {
         this.showToast('NEXT NASA MISSION IMAGE');
       },
@@ -93,7 +93,7 @@ class MixedRealitySolarApp {
         onHandStatus: (active) => {
           if (active) {
             this.spatialDock.setStatusText(
-              'HAND TRACKING ACTIVE · MIDDLE PINCH: ZOOM · PINCH AXIS: GRAB PLANET · POKE: NASA INFO'
+              'HAND TRACKING ACTIVE · MIDDLE PINCH: ZOOM · GRAB & THROW PLANET: NASA WINDOW'
             );
           }
         },
@@ -114,6 +114,7 @@ class MixedRealitySolarApp {
       this.audio,
       {
         onPokePlanet: (bodyId) => this.pokePlanetById(bodyId, true),
+        onThrowPlanet: (bodyId, velocity) => this.throwPlanetById(bodyId, velocity),
         onScaleChange: (scale) => this._updateScaleHUD(scale),
         onStatus: (msg) => this.showToast(msg),
       }
@@ -304,8 +305,18 @@ class MixedRealitySolarApp {
     const opened = this.hologramPanel.showForBody(rec, toggleIfSame);
     this._highlightPlanetPill(opened ? rec.id : null);
     if (opened) {
-      this.showToast(`NASA ARCHIVE · ${rec.data.name.toUpperCase()} — ${rec.data.nasaMission}`);
+      this.showToast(`NASA OBSERVATORY · ${rec.data.name.toUpperCase()} — ${rec.data.nasaMission}`);
     }
+  }
+
+  throwPlanetById(bodyId, velocity) {
+    const rec = this.solarSystem.getBodyById(bodyId);
+    if (!rec) return;
+    const revealWorldPos = this.solarSystem.throwPlanet(bodyId, velocity);
+    this.audio.playThrowReveal(rec.index);
+    this.hologramPanel.showForBody(rec, false, revealWorldPos);
+    this._highlightPlanetPill(rec.id);
+    this.showToast(`THREW ${rec.data.name.toUpperCase()} — NASA OBSERVATORY WINDOW OPENED`);
   }
 
   _highlightPlanetPill(bodyId) {
@@ -429,8 +440,8 @@ class MixedRealitySolarApp {
       // Keep scale HUD synced cleanly during smooth lerp
       this._updateScaleHUD(this.solarSystem.currentScale);
 
-      // 5. Update 3D NASA Hologram Info Panel & floating XR Spatial Control Dock
-      this.hologramPanel.update(dt, this.camera, fades.master);
+      // 5. Update 3D NASA Hologram Observatory Window & floating XR Spatial Control Dock
+      this.hologramPanel.update(dt, elapsed, this.camera, fades.master);
       this.spatialDock.update(dt, this.camera, this.isInXR);
 
       this.renderer.render(this.scene, this.camera);

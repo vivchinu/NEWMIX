@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 
+const DESKTOP_THROW_SPEED_THRESHOLD = 0.48; // m/s in world drag plane
+
 /**
- * DesktopController — Smooth mouse & touch controls for testing every interaction
- * on Desktop / Mobile when outside a Quest 3 WebXR headset:
- *  - Click planet / Sun        -> Poke planet (ripple + chime + 3D NASA Info Card)
- *  - Drag planet axis handle   -> Grab planet off its orbit & rotate freely in 3D!
- *  - Left-drag background      -> Orbit smoothly around the Solar System
- *  - Right-drag / Shift+drag   -> Grab & rotate / move the entire Solar System
+ * DesktopController — Smooth mouse & touch controls mirroring Quest 3 interactions:
+ *  - Click planet / Sun        -> Poke planet to open the 3D NASA Observatory Window
+ *  - Grab & drag planet/axis   -> Detach & move planet smoothly (NO grab rotation);
+ *                                 flick/throw it away to open its NASA Info Window!
+ *  - Left-drag open space      -> Orbit camera around the Solar System
+ *  - Shift+drag / Right-drag   -> Reposition the Solar System cleanly (NO rotation)
  *  - Mouse wheel / +/- keys    -> Smooth Zoom In / Zoom Out (mirrors middle-pinch zoom)
  */
 export class DesktopController {
@@ -22,20 +24,21 @@ export class DesktopController {
     this.raycaster = new THREE.Raycaster();
     this.ndc = new THREE.Vector2();
 
-    // Spherical orbit camera coordinates relative to SolarSystemRoot
     this.targetCenter = solarSystem.defaultPosition.clone();
     this.spherical = new THREE.Spherical(2.25, Math.PI * 0.36, 0.42);
     this.targetSpherical = this.spherical.clone();
 
-    // Pointer interaction state
     this.mode = 'idle'; // 'idle' | 'orbit' | 'grabSystem' | 'grabPlanet'
     this.pointerDownPos = new THREE.Vector2();
     this.prevPointer = new THREE.Vector2();
     this.didDrag = false;
     this.grabbedPlanetId = null;
+    this.pendingPlanetClickId = null;
     this.dragPlane = new THREE.Plane();
     this.dragIntersect = new THREE.Vector3();
     this.dragOffset = new THREE.Vector3();
+    this.prevWorldHit = new THREE.Vector3();
+    this.throwSamples = [];
 
     this._bindEvents();
     this._applyCamera(1.0);
@@ -73,6 +76,46 @@ export class DesktopController {
     return hits.length ? hits[0] : null;
   }
 
+  _recordSample(worldPos) {
+    const now = performance.now();
+    this.throwSamples.push({ t: now, pos: worldPos.clone() });
+    while (this.throwSamples.length > 2 && now - this.throwSamples[0].t > 130) {
+      this.throwSamples.shift();
+    }
+  }
+
+  _computeThrowVelocity() {
+    const samples = this.throwSamples;
+    if (samples.length < 2) return new THREE.Vector3();
+    const newest = samples[samples.length - 1];
+    let bestVel = new THREE.Vector3();
+    let bestSpeed = 0;
+
+    const oldest = samples[0];
+    const totalDt = (newest.t - oldest.t) / 1000;
+    if (totalDt > 0.015) {
+      const avg = newest.pos.clone().sub(oldest.pos).divideScalar(totalDt);
+      if (avg.length() > bestSpeed) {
+        bestSpeed = avg.length();
+        bestVel.copy(avg);
+      }
+    }
+
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1];
+      const b = samples[i];
+      if (newest.t - b.t > 100) continue;
+      const dt = (b.t - a.t) / 1000;
+      if (dt < 0.008) continue;
+      const v = b.pos.clone().sub(a.pos).divideScalar(dt);
+      if (v.length() > bestSpeed) {
+        bestSpeed = v.length();
+        bestVel.copy(v);
+      }
+    }
+    return bestVel;
+  }
+
   _handlePointerDown(e) {
     if (!this.enabled) return;
     this.audio.unlock();
@@ -80,59 +123,67 @@ export class DesktopController {
     this.pointerDownPos.set(e.clientX, e.clientY);
     this.prevPointer.set(e.clientX, e.clientY);
     this.didDrag = false;
+    this.pendingPlanetClickId = null;
+    this.throwSamples = [];
 
     const hit = this._raycastInteractive();
 
-    // Check 3D Hologram Panel button click first
+    // Check 3D Hologram Window button click first
     if (hit && hit.object.userData?.kind === 'panelButton') {
       this.hologramPanel.triggerButton(hit.object.userData.buttonId);
       this.audio.playButtonClick();
       return;
     }
 
-    // Grab planet from its axis (dragging axis handle OR Alt+drag planet)
+    // Grab any planet (from its axis poles OR directly on the planet) -> move smoothly, throw away to open info!
     if (
       e.button === 0 &&
+      !e.shiftKey &&
       hit &&
-      (hit.object.userData?.kind === 'axis' || (e.altKey && hit.object.userData?.kind === 'planet')) &&
-      hit.object.userData.bodyId !== 'sun'
+      (hit.object.userData?.kind === 'axis' || hit.object.userData?.kind === 'planet')
     ) {
       const bodyId = hit.object.userData.bodyId;
-      const rec = this.solarSystem.grabPlanet(bodyId);
-      if (rec) {
-        this.mode = 'grabPlanet';
-        this.grabbedPlanetId = bodyId;
+      this.pendingPlanetClickId = bodyId;
 
-        const worldCenter = new THREE.Vector3();
-        rec.mesh.getWorldPosition(worldCenter);
-        const camDir = new THREE.Vector3();
-        this.camera.getWorldDirection(camDir);
-        this.dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), worldCenter);
+      if (bodyId !== 'sun') {
+        const rec = this.solarSystem.getBodyById(bodyId);
+        if (rec) {
+          this.mode = 'grabPlanet';
+          this.grabbedPlanetId = bodyId;
 
-        if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
-          this.dragOffset.subVectors(worldCenter, this.dragIntersect);
-        } else {
-          this.dragOffset.set(0, 0, 0);
+          const worldCenter = new THREE.Vector3();
+          rec.mesh.getWorldPosition(worldCenter);
+          const camDir = new THREE.Vector3();
+          this.camera.getWorldDirection(camDir);
+          this.dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), worldCenter);
+
+          if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
+            this.dragOffset.subVectors(worldCenter, this.dragIntersect);
+            this._recordSample(worldCenter);
+          } else {
+            this.dragOffset.set(0, 0, 0);
+          }
+          return;
         }
-
-        this.domElement.style.cursor = 'grabbing';
-        this.audio.playGrab(true);
-        this.callbacks.onStatus?.(`HOLDING ${rec.data.name.toUpperCase()} BY AXIS — DRAG TO INSPECT & SPIN`);
-        return;
       }
     }
 
-    // Right-drag or Shift+left-drag -> Grab & Rotate the whole Solar System directly!
+    // Right-drag or Shift+left-drag -> Reposition Solar System cleanly (NO rotation!)
     if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
       this.mode = 'grabSystem';
       this.solarSystem.systemGrabbed = true;
+      const camDir = new THREE.Vector3();
+      this.camera.getWorldDirection(camDir);
+      this.dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), this.solarSystem.root.position);
+      if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
+        this.prevWorldHit.copy(this.dragIntersect);
+      }
       this.domElement.style.cursor = 'grabbing';
       this.audio.playGrab(false);
-      this.callbacks.onStatus?.('GRABBING SOLAR SYSTEM — DRAG TO TILT & ROTATE');
+      this.callbacks.onStatus?.('MOVING SOLAR SYSTEM');
       return;
     }
 
-    // Default left-drag -> Smooth orbit around solar system
     if (e.button === 0) {
       this.mode = 'orbit';
     }
@@ -144,8 +195,20 @@ export class DesktopController {
 
     const dx = e.clientX - this.prevPointer.x;
     const dy = e.clientY - this.prevPointer.y;
-    if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
+    const movedPx = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+
+    if (movedPx > 6 && !this.didDrag) {
       this.didDrag = true;
+      if (this.mode === 'grabPlanet' && this.grabbedPlanetId) {
+        const rec = this.solarSystem.grabPlanet(this.grabbedPlanetId);
+        if (rec) {
+          this.domElement.style.cursor = 'grabbing';
+          this.audio.playGrab(true);
+          this.callbacks.onStatus?.(
+            `HOLDING ${rec.data.name.toUpperCase()} — THROW IT AWAY TO OPEN NASA INFO`
+          );
+        }
+      }
     }
 
     if (this.mode === 'orbit') {
@@ -160,25 +223,23 @@ export class DesktopController {
     }
 
     if (this.mode === 'grabSystem') {
-      this.solarSystem.root.rotation.y += dx * 0.007;
-      this.solarSystem.root.rotation.x = THREE.MathUtils.clamp(
-        this.solarSystem.root.rotation.x + dy * 0.006,
-        -1.05,
-        1.05
-      );
+      this.raycaster.setFromCamera(this.ndc, this.camera);
+      if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
+        const delta = this.dragIntersect.clone().sub(this.prevWorldHit);
+        this.solarSystem.root.position.add(delta);
+        this.prevWorldHit.copy(this.dragIntersect);
+      }
       this.prevPointer.set(e.clientX, e.clientY);
       return;
     }
 
-    if (this.mode === 'grabPlanet' && this.grabbedPlanetId) {
+    if (this.mode === 'grabPlanet' && this.grabbedPlanetId && this.didDrag) {
       this.raycaster.setFromCamera(this.ndc, this.camera);
       if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
         const targetWorld = this.dragIntersect.clone().add(this.dragOffset);
-        // Also impart silky 3D rotation as you move the planet around!
-        const rotY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dx * 0.015);
-        const rotX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), dy * 0.012);
-        const deltaQ = rotY.multiply(rotX);
-        this.solarSystem.updateGrabbedPlanetWorld(this.grabbedPlanetId, targetWorld, deltaQ, dx * 0.03);
+        // Pure clean translation — NO grab/pinch rotation!
+        this.solarSystem.updateGrabbedPlanetWorld(this.grabbedPlanetId, targetWorld);
+        this._recordSample(targetWorld);
       }
       this.prevPointer.set(e.clientX, e.clientY);
       return;
@@ -201,7 +262,7 @@ export class DesktopController {
           rec.hoverLevel = 1.0;
           rec.axisHoverLevel = 0.65;
         }
-        this.domElement.style.cursor = 'pointer';
+        this.domElement.style.cursor = 'grab';
       }
     } else {
       this.domElement.style.cursor = 'default';
@@ -212,25 +273,36 @@ export class DesktopController {
     if (!this.enabled) return;
 
     if (this.mode === 'grabPlanet' && this.grabbedPlanetId) {
-      const dx = e.clientX - this.prevPointer.x;
-      this.solarSystem.releasePlanet(this.grabbedPlanetId, dx * 0.14);
+      if (!this.didDrag) {
+        // Simple click without dragging -> Poke planet for NASA Info Window
+        this.callbacks.onPokePlanet?.(this.grabbedPlanetId);
+      } else {
+        const vel = this._computeThrowVelocity();
+        if (vel.length() >= DESKTOP_THROW_SPEED_THRESHOLD) {
+          this.callbacks.onThrowPlanet?.(this.grabbedPlanetId, vel);
+        } else {
+          this.solarSystem.releasePlanet(this.grabbedPlanetId);
+          this.audio.playRelease();
+          this.callbacks.onStatus?.('PLANET GLIDING BACK TO ORBIT — FLICK TO THROW FOR NASA INFO');
+        }
+      }
       this.grabbedPlanetId = null;
-      this.audio.playRelease();
-      this.callbacks.onStatus?.('PLANET GLIDING BACK TO ORBIT');
     } else if (this.mode === 'grabSystem') {
       this.solarSystem.systemGrabbed = false;
       this.audio.playRelease();
+    } else if (!this.didDrag && this.pendingPlanetClickId) {
+      this.callbacks.onPokePlanet?.(this.pendingPlanetClickId);
     } else if (this.mode === 'orbit' && !this.didDrag) {
-      // Crisp single click -> Poke Planet for NASA Hologram Info!
       this._updateNdc(e);
       const hit = this._raycastInteractive();
       if (hit && (hit.object.userData?.kind === 'planet' || hit.object.userData?.kind === 'axis')) {
-        const bodyId = hit.object.userData.bodyId;
-        this.callbacks.onPokePlanet?.(bodyId);
+        this.callbacks.onPokePlanet?.(hit.object.userData.bodyId);
       }
     }
 
     this.mode = 'idle';
+    this.pendingPlanetClickId = null;
+    this.throwSamples = [];
     this.domElement.style.cursor = 'default';
   }
 
