@@ -168,8 +168,13 @@ export class DesktopController {
       }
     }
 
-    // Right-drag or Shift+left-drag -> Reposition Solar System cleanly (NO rotation!)
+    // Right-drag or Shift+left-drag -> Reposition Solar System cleanly (ONLY when area is UNLOCKED!)
     if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
+      if (this.solarSystem.areaLocked) {
+        this.solarSystem.pulseLockedFeedback();
+        this.callbacks.onStatus?.('SOLAR SYSTEM AREA LOCKED · CLICK UNLOCK TO MOVE');
+        return;
+      }
       this.mode = 'grabSystem';
       this.solarSystem.systemGrabbed = true;
       const camDir = new THREE.Vector3();
@@ -180,7 +185,7 @@ export class DesktopController {
       }
       this.domElement.style.cursor = 'grabbing';
       this.audio.playGrab(false);
-      this.callbacks.onStatus?.('MOVING SOLAR SYSTEM');
+      this.callbacks.onStatus?.('MOVING SOLAR SYSTEM — RELEASE WHILE PLAYING TO LOCK AREA');
       return;
     }
 
@@ -200,12 +205,16 @@ export class DesktopController {
     if (movedPx > 6 && !this.didDrag) {
       this.didDrag = true;
       if (this.mode === 'grabPlanet' && this.grabbedPlanetId) {
+        this.solarSystem.selectBody(this.grabbedPlanetId);
         const rec = this.solarSystem.grabPlanet(this.grabbedPlanetId);
         if (rec) {
+          if (!this.solarSystem.orbitsPaused) {
+            this.callbacks.onAutoLockArea?.();
+          }
           this.domElement.style.cursor = 'grabbing';
           this.audio.playGrab(true);
           this.callbacks.onStatus?.(
-            `HOLDING ${rec.data.name.toUpperCase()} — THROW IT AWAY TO OPEN NASA INFO`
+            `HOLDING ${rec.data.name.toUpperCase()} — THROW IT AWAY TO STICK & OPEN NASA INFO`
           );
         }
       }
@@ -223,6 +232,7 @@ export class DesktopController {
     }
 
     if (this.mode === 'grabSystem') {
+      if (this.solarSystem.areaLocked) return;
       this.raycaster.setFromCamera(this.ndc, this.camera);
       if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
         const delta = this.dragIntersect.clone().sub(this.prevWorldHit);
@@ -237,7 +247,6 @@ export class DesktopController {
       this.raycaster.setFromCamera(this.ndc, this.camera);
       if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragIntersect)) {
         const targetWorld = this.dragIntersect.clone().add(this.dragOffset);
-        // Pure clean translation — NO grab/pinch rotation!
         this.solarSystem.updateGrabbedPlanetWorld(this.grabbedPlanetId, targetWorld);
         this._recordSample(targetWorld);
       }
@@ -274,7 +283,6 @@ export class DesktopController {
 
     if (this.mode === 'grabPlanet' && this.grabbedPlanetId) {
       if (!this.didDrag) {
-        // Simple click without dragging -> Poke planet for NASA Info Window
         this.callbacks.onPokePlanet?.(this.grabbedPlanetId);
       } else {
         const vel = this._computeThrowVelocity();
@@ -283,13 +291,16 @@ export class DesktopController {
         } else {
           this.solarSystem.releasePlanet(this.grabbedPlanetId);
           this.audio.playRelease();
-          this.callbacks.onStatus?.('PLANET GLIDING BACK TO ORBIT — FLICK TO THROW FOR NASA INFO');
+          this.callbacks.onStatus?.('PLANET GLIDING BACK TO ORBIT — FLICK TO THROW & STICK');
         }
       }
       this.grabbedPlanetId = null;
     } else if (this.mode === 'grabSystem') {
       this.solarSystem.systemGrabbed = false;
       this.audio.playRelease();
+      if (!this.solarSystem.orbitsPaused) {
+        this.callbacks.onAutoLockArea?.();
+      }
     } else if (!this.didDrag && this.pendingPlanetClickId) {
       this.callbacks.onPokePlanet?.(this.pendingPlanetClickId);
     } else if (this.mode === 'orbit' && !this.didDrag) {
@@ -297,6 +308,8 @@ export class DesktopController {
       const hit = this._raycastInteractive();
       if (hit && (hit.object.userData?.kind === 'planet' || hit.object.userData?.kind === 'axis')) {
         this.callbacks.onPokePlanet?.(hit.object.userData.bodyId);
+      } else if (!hit) {
+        this.callbacks.onBackgroundClick?.();
       }
     }
 

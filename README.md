@@ -8,16 +8,11 @@ Live HTTPS URL: **https://vivchinu.github.io/NEWMIX/**
 
 | Gesture | Action |
 | --- | --- |
-| **Middle Pinch** (Thumb + Middle Finger) | **Zoom In / Zoom Out** — pinch with **both hands** and spread/bring together, or pinch with **one hand** and lift up/pull closer (zoom in) or lower/push away (zoom out). |
-| **Grab Planet & Throw Away** (Thumb + Index on Planet / Axis Poles) | **Hold steady (no rotation) & Throw** — pinch any planet or its tilted axis poles to lift it off its orbit cleanly without unwanted rotation, then **throw it away** to trigger a holographic portal burst and open its curved 3D NASA Observatory Window! |
-| **Fist Grip or Pinch Open Space / Rim** | **Reposition Solar System** — smoothly move the entire solar system anywhere in your physical room without unwanted pinch rotation. |
-| **Extended Index Fingertip Poke** | **Open NASA Info & Poke Window Controls** — poke any planet (or the curved 3D Observatory Window's `OVERVIEW`, `SCIENCE`, `NEXT PHOTO`, and `CLOSE` buttons, plus the floating MR control bar). |
-
-## Visual, UI & Audio Features
-
-- **Curved 3D NASA Observatory Window**: Multi-layer stereo curved glass window with floating 3D corner brackets, a live rotating miniature 3D planet hologram in an orbital cradle, visual Axial Tilt compass dial, Earth-scale comparison bar, switchable **Overview / Science & Mission** tabs, atmospheric composition breakdown, ambient frame stardust, and verified NASA mission photography.
-- **Calm Cosmic Ambient Audio**: Ultra-simple, tranquil deep-space sine soundscape (`C2 + G2` open fifth with a slow-breathing high starlight harmonic) and hushed resonant interaction tones.
-- **Quest 3 Color Passthrough (`immersive-ar`)**: Transparent WebGL canvas + additive cosmic shaders let 3,800 twinkling parallax stars, stardust motes, shooting stars, and the Milky Way float right inside your real room, with choreographed **Fade In / Fade Out**.
+| **Two-Hand Middle Pinch** (Thumb + Middle Finger on **both hands**) | **Zoom In / Zoom Out** — pinch middle fingers on both hands and spread apart to zoom in, or bring hands together to zoom out (one-hand middle pinch is disabled). |
+| **Grab Planet & Throw Away** (Thumb + Index on Planet / Axis Poles) | **Hold steady (no rotation) & Throw to Stick** — pinch any planet to hold it cleanly without rotation, then throw it away: it **sticks right where it lands**, softly dims the surroundings into an **interactive soft-black veil**, and opens its curved **3D NASA Observatory Window** beside it! Poke **RETURN** to glide it back to orbit. |
+| **Pause → Select Planet → Resize** | Tap **PAUSE**, select any planet (poke/pinch/click), and tap **`SIZE +` / `SIZE −`** (on the 3D Observatory Window, 3D MR Dock, or Desktop slider) to scale each planet independently. |
+| **Lock / Unlock Solar System Area** | Grabbing while orbits are playing automatically **locks the solar system's room area** (golden perimeter ring) so it never drifts accidentally; toggle **LOCKED / UNLOCKED** anytime via the button on the 3D dock or top bar. |
+| **Interactive Soft-Black Fade** | Everything smoothly fades into a calm, interactive **soft-black veil** during planet inspection or when toggling **Fade Out / Dim**, keeping stars shimmering and every control interactive. |
 
 ## Running Locally
 

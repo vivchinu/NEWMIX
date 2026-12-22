@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 
 /**
- * SpatialControlBar — Minimal floating 3D Mixed Reality Dock positioned comfortably
- * below the solar system rim so Quest 3 users can poke controls with bare hands:
- *  - Fade Out / Fade In (choreographed cosmic dissolve & reveal)
- *  - Pause / Play Orbits
- *  - Stars Depth (MR / Full / Min)
- *  - Show/Hide Bright Axes
- *  - Reset Scale & Position
- *  - Audio Toggle
+ * SpatialControlBar — Floating 3D Mixed Reality Dock for bare-hand Quest 3 poking:
+ *  - LOCK / UNLOCK  (locks & unlocks the Solar System's physical room area)
+ *  - PAUSE / PLAY   (pauses orbits to enable independent per-planet resizing)
+ *  - SIZE − / SIZE + (shrink / grow the currently selected planet while paused)
+ *  - SOFT BLK       (interactive soft-black immersion veil: AUTO / ON / OFF)
+ *  - FADE OUT / IN  (smooth fade into soft-black twilight & back)
+ *  - RESET          (returns stuck planets, resets sizes, unlocks & recenters)
  */
 export class SpatialControlBar {
   constructor(scene, callbacks = {}) {
@@ -18,37 +17,37 @@ export class SpatialControlBar {
     this.group = new THREE.Group();
     this.group.name = 'SpatialControlBar';
     this.group.position.set(0, 0.84, -0.78);
-    this.group.rotation.x = -0.32; // ergonomic desk-console tilt toward eyes
+    this.group.rotation.x = -0.32;
     this.scene.add(this.group);
 
     this.visibleInXR = true;
-    this.statusText = 'MIDDLE PINCH: ZOOM  ·  GRAB & THROW PLANET: NASA INFO  ·  POKE: INFO';
+    this.statusText = '2-HAND MIDDLE PINCH: ZOOM · THROW PLANET: STICK & NASA INFO';
 
     this.buttons = [
-      { id: 'fade', label: 'FADE OUT', active: false },
+      { id: 'lock', label: 'UNLOCKED', active: false, accent: 'gold' },
       { id: 'pause', label: 'PAUSE', active: false },
-      { id: 'stars', label: 'STARS: MR', active: true },
-      { id: 'axes', label: 'AXES', active: false },
+      { id: 'size_down', label: 'SIZE −', active: false, accent: 'gold' },
+      { id: 'size_up', label: 'SIZE +', active: false, accent: 'gold' },
+      { id: 'soft_black', label: 'DIM: AUTO', active: true },
+      { id: 'fade', label: 'FADE OUT', active: false },
       { id: 'reset', label: 'RESET', active: false },
-      { id: 'audio', label: 'AUDIO ON', active: true },
     ];
 
     this._buildDock();
   }
 
   _buildDock() {
-    const btnW = 0.115;
+    const btnW = 0.106;
     const btnH = 0.044;
-    const gap = 0.012;
+    const gap = 0.010;
     const totalW = this.buttons.length * btnW + (this.buttons.length - 1) * gap;
     const startX = -totalW / 2 + btnW / 2;
 
-    // Subtle frosted glass backing bar
-    const backGeo = new THREE.PlaneGeometry(totalW + 0.044, 0.115);
+    const backGeo = new THREE.PlaneGeometry(totalW + 0.044, 0.118);
     this.backMat = new THREE.MeshBasicMaterial({
-      color: 0x09101d,
+      color: 0x070c17,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -56,9 +55,8 @@ export class SpatialControlBar {
     backMesh.position.set(0, 0.014, -0.004);
     this.group.add(backMesh);
 
-    // Thin hairline dock border
     const bw = (totalW + 0.044) / 2;
-    const bh = 0.115 / 2;
+    const bh = 0.118 / 2;
     const borderPts = [
       new THREE.Vector3(-bw, 0.014 - bh, -0.002),
       new THREE.Vector3(bw, 0.014 - bh, -0.002),
@@ -74,9 +72,8 @@ export class SpatialControlBar {
     });
     this.group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(borderPts), this.borderMat));
 
-    // Top live telemetry / gesture hint strip
     this.statusCanvas = document.createElement('canvas');
-    this.statusCanvas.width = 1024;
+    this.statusCanvas.width = 1120;
     this.statusCanvas.height = 64;
     this.statusCtx = this.statusCanvas.getContext('2d');
     this.statusTex = new THREE.CanvasTexture(this.statusCanvas);
@@ -88,11 +85,10 @@ export class SpatialControlBar {
       depthWrite: false,
     });
     const statusMesh = new THREE.Mesh(new THREE.PlaneGeometry(totalW + 0.02, 0.032), this.statusMat);
-    statusMesh.position.set(0, 0.048, 0.001);
+    statusMesh.position.set(0, 0.050, 0.001);
     this.group.add(statusMesh);
     this._redrawStatus();
 
-    // Individual pokeable 3D glass pill buttons
     this.buttons.forEach((btn, i) => {
       const canvas = document.createElement('canvas');
       canvas.width = 256;
@@ -104,7 +100,7 @@ export class SpatialControlBar {
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         depthWrite: false,
       });
 
@@ -135,7 +131,7 @@ export class SpatialControlBar {
     const H = this.statusCanvas.height;
     ctx.clearRect(0, 0, W, H);
     ctx.font = '600 22px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(205, 228, 255, 0.88)';
+    ctx.fillStyle = 'rgba(205, 228, 255, 0.90)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(this.statusText, W / 2, H / 2);
@@ -159,8 +155,13 @@ export class SpatialControlBar {
 
     const hovered = btn.hover > 0.25;
     if (btn.active) {
-      ctx.fillStyle = hovered ? 'rgba(130, 200, 255, 0.34)' : 'rgba(110, 184, 255, 0.22)';
-      ctx.strokeStyle = 'rgba(155, 214, 255, 0.82)';
+      if (btn.accent === 'gold') {
+        ctx.fillStyle = hovered ? 'rgba(244, 184, 96, 0.36)' : 'rgba(244, 184, 96, 0.24)';
+        ctx.strokeStyle = 'rgba(255, 212, 138, 0.88)';
+      } else {
+        ctx.fillStyle = hovered ? 'rgba(130, 200, 255, 0.34)' : 'rgba(110, 184, 255, 0.22)';
+        ctx.strokeStyle = 'rgba(155, 214, 255, 0.82)';
+      }
     } else {
       ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)';
       ctx.strokeStyle = hovered ? 'rgba(255, 224, 168, 0.72)' : 'rgba(255, 255, 255, 0.22)';
@@ -230,7 +231,6 @@ export class SpatialControlBar {
   }
 
   update(dt, camera, isInXR) {
-    // Only display the floating 3D dock inside Quest 3 XR sessions (desktop has its crisp 2D HUD)
     this.group.visible = isInXR && this.visibleInXR;
     if (!this.group.visible) return;
 

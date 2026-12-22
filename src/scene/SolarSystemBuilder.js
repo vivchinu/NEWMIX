@@ -36,6 +36,14 @@ export class SolarSystemManager {
     this.systemGrabbed = false;
     this.showAllAxes = false; // subtle by default; brightens on hover or toggle
 
+    // Solar system room-area lock (auto-locks on grab while playing; toggleable via Lock/Unlock button)
+    this.areaLocked = false;
+    this.lockPulse = 0;
+
+    // Per-planet selection (for individual size scaling when paused) & soft-black focus tracking
+    this.selectedBodyId = null;
+    this.focusedBodyId = null;
+
     // Celestial body records
     this.bodies = []; // index 0 = Sun, 1..8 = Mercury..Neptune
     this.bodyMap = new Map();
@@ -242,6 +250,20 @@ export class SolarSystemManager {
     outerCorona.scale.setScalar(data.radius * 7.2);
     unit.add(outerCorona);
 
+    const selRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffdea3,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const selectionRing = new THREE.Mesh(
+      new THREE.RingGeometry(data.radius * 1.32, data.radius * 1.42, 48),
+      selRingMat
+    );
+    unit.add(selectionRing);
+
     const record = {
       index,
       id: data.id,
@@ -256,12 +278,15 @@ export class SolarSystemManager {
       coronaMat,
       outerCorona,
       outerCoronaMat,
+      selectionRing,
+      selRingMat,
       axisAssembly: null,
       state: 'orbiting',
       hoverLevel: 0,
       axisHoverLevel: 0,
       pokePulse: 0,
-      spinBoost: 0,
+      targetPlanetScale: 1.0,
+      currentPlanetScale: 1.0,
       orbitAngle: 0,
     };
 
@@ -478,6 +503,20 @@ export class SolarSystemManager {
     slotMarker.rotation.x = -Math.PI / 2;
     this.root.add(slotMarker);
 
+    const selRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(data.accentHex).lerp(new THREE.Color('#ffe5b0'), 0.45),
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const selectionRing = new THREE.Mesh(
+      new THREE.RingGeometry(data.radius * 1.38, data.radius * 1.5, 48),
+      selRingMat
+    );
+    unit.add(selectionRing);
+
     const record = {
       index,
       id: data.id,
@@ -501,14 +540,19 @@ export class SolarSystemManager {
       tetherMat,
       slotMarker,
       slotMarkerMat,
+      selectionRing,
+      selRingMat,
       orbitAngle: data.initialAngle,
       orbitTiltRad,
       orbitSlotPos: new THREE.Vector3(),
-      // Interaction state: 'orbiting' | 'grabbed' | 'thrown' | 'returning'
+      stuckLocalPos: new THREE.Vector3(),
+      // Interaction state: 'orbiting' | 'grabbed' | 'thrown' | 'stuck' | 'returning'
       state: 'orbiting',
       hoverLevel: 0,
       axisHoverLevel: 0,
       pokePulse: 0,
+      targetPlanetScale: 1.0,
+      currentPlanetScale: 1.0,
       throwVelocityLocal: new THREE.Vector3(),
       throwTimer: 0,
       returnProgress: 0,
@@ -834,26 +878,58 @@ export class SolarSystemManager {
   }
 
   /**
-   * Throws a grabbed planet outward along worldVelocity with a brief luminous arc
-   * before it glides back to orbit, returning the ideal world-space reveal point
-   * for opening the NASA Planet Information Window.
+   * Throws a grabbed planet outward along worldVelocity; it decelerates smoothly and
+   * STICKS right where it landed so the user can inspect it alongside its NASA Info Window.
    */
-  throwPlanet(bodyId, worldVelocity) {
+  throwPlanet(bodyId, worldVelocity, camera = null) {
     const record = this.bodyMap.get(bodyId);
     if (!record || record.isStar) return null;
+
+    // Gently return any previously stuck planet to its orbit
+    for (const other of this.bodies) {
+      if (other !== record && (other.state === 'stuck' || other.state === 'thrown')) {
+        other.state = 'returning';
+      }
+    }
 
     record.state = 'thrown';
     record.throwTimer = 0;
     record.pokePulse = 1.0;
+    this.selectedBodyId = record.id;
+    this.focusedBodyId = record.id;
 
-    // Convert world velocity into SolarSystemRoot local space (accounting for scale & root orientation)
+    // Convert world velocity into SolarSystemRoot local space
     const invQuat = this._tmpQuat.copy(this.root.quaternion).invert();
     const localVel = worldVelocity
       .clone()
       .applyQuaternion(invQuat)
       .divideScalar(Math.max(0.2, this.currentScale));
-    localVel.clampLength(0.45, 2.8);
+    localVel.clampLength(0.42, 2.2);
     record.throwVelocityLocal.copy(localVel);
+
+    // Compute exact comfortable landing position where the planet will stick in space
+    const curWorld = new THREE.Vector3();
+    record.mesh.getWorldPosition(curWorld);
+    const throwDir = worldVelocity.clone().normalize();
+    const travelDist = THREE.MathUtils.clamp(worldVelocity.length() * 0.22, 0.24, 0.56);
+    const landingWorld = curWorld.clone().addScaledVector(throwDir, travelDist);
+
+    // Keep landing point within comfortable visible & reachable room distance from user
+    if (camera) {
+      const camPos = new THREE.Vector3();
+      camera.getWorldPosition(camPos);
+      const fromCam = landingWorld.clone().sub(camPos);
+      const dist = fromCam.length();
+      if (dist > 0.001) {
+        const clampedDist = THREE.MathUtils.clamp(dist, 0.68, 1.62);
+        landingWorld.copy(camPos).addScaledVector(fromCam.divideScalar(dist), clampedDist);
+      }
+      landingWorld.y = THREE.MathUtils.clamp(landingWorld.y, 0.92, 1.78);
+    }
+
+    const landingLocal = landingWorld.clone();
+    this.root.worldToLocal(landingLocal);
+    record.stuckLocalPos.copy(landingLocal);
 
     // Spawn dual concentric holographic throw-reveal burst rings
     this.triggerPokeEffect(bodyId);
@@ -877,11 +953,87 @@ export class SolarSystemManager {
       duration: 0.95,
     });
 
-    // Compute calm reveal point slightly ahead along throw direction in world space
-    const curWorld = new THREE.Vector3();
-    record.mesh.getWorldPosition(curWorld);
-    const dir = worldVelocity.clone().normalize();
-    return curWorld.addScaledVector(dir, 0.24);
+    return landingWorld;
+  }
+
+  /**
+   * Returns a stuck planet (or all stuck planets) smoothly back to orbit.
+   */
+  returnStuckPlanet(bodyId = null) {
+    for (const r of this.bodies) {
+      if (bodyId && r.id !== bodyId) continue;
+      if (r.state === 'stuck' || r.state === 'thrown') {
+        r.state = 'returning';
+      }
+    }
+    if (!bodyId || this.focusedBodyId === bodyId) {
+      this.focusedBodyId = null;
+    }
+  }
+
+  hasStuckPlanet() {
+    return this.bodies.some((r) => r.state === 'stuck' || r.state === 'thrown');
+  }
+
+  // ---- Per-Planet Selection & Individual Scaling When Paused ----
+
+  selectBody(bodyId) {
+    const rec = bodyId ? this.bodyMap.get(bodyId) || null : null;
+    this.selectedBodyId = rec ? rec.id : null;
+    return rec;
+  }
+
+  getSelectedBody() {
+    return this.selectedBodyId ? this.bodyMap.get(this.selectedBodyId) || null : null;
+  }
+
+  setFocusedBody(bodyId) {
+    this.focusedBodyId = bodyId && this.bodyMap.has(bodyId) ? bodyId : null;
+  }
+
+  /**
+   * Adjusts an individual planet's scale while orbits are paused (0.55x .. 3.2x).
+   */
+  setPlanetScale(bodyId, scale) {
+    const rec = this.bodyMap.get(bodyId);
+    if (!rec) return null;
+    rec.targetPlanetScale = THREE.MathUtils.clamp(scale, 0.55, 3.2);
+    return rec.targetPlanetScale;
+  }
+
+  adjustSelectedPlanetScale(delta) {
+    if (!this.orbitsPaused) return null;
+    const rec = this.getSelectedBody();
+    if (!rec) return null;
+    rec.targetPlanetScale = THREE.MathUtils.clamp(rec.targetPlanetScale + delta, 0.55, 3.2);
+    return { record: rec, scale: rec.targetPlanetScale };
+  }
+
+  resetAllPlanetSizes() {
+    for (const r of this.bodies) {
+      r.targetPlanetScale = 1.0;
+    }
+  }
+
+  // ---- Solar System Room Area Lock / Unlock ----
+
+  setAreaLocked(locked) {
+    const next = !!locked;
+    if (this.areaLocked !== next) {
+      this.areaLocked = next;
+      this.lockPulse = 1.0;
+    }
+    return this.areaLocked;
+  }
+
+  toggleAreaLock() {
+    this.areaLocked = !this.areaLocked;
+    this.lockPulse = 1.0;
+    return this.areaLocked;
+  }
+
+  pulseLockedFeedback() {
+    this.lockPulse = 1.0;
   }
 
   /**
@@ -924,7 +1076,7 @@ export class SolarSystemManager {
   }
 
   /**
-   * Finds the nearest celestial body whose surface (plus padding) contains or touches worldPoint.
+   * Finds the nearest celestial body whose surface (accounting for per-planet scale + padding) touches worldPoint.
    */
   findNearestBodyTouch(worldPoint, touchPadding = 0.032) {
     let best = null;
@@ -933,7 +1085,7 @@ export class SolarSystemManager {
 
     for (const record of this.bodies) {
       record.mesh.getWorldPosition(center);
-      const worldRadius = record.data.radius * this.currentScale;
+      const worldRadius = record.data.radius * this.currentScale * (record.currentPlanetScale || 1.0);
       const dist = worldPoint.distanceTo(center);
       if (dist <= worldRadius + touchPadding) {
         const margin = dist - worldRadius;
@@ -947,7 +1099,7 @@ export class SolarSystemManager {
   }
 
   /**
-   * Smoothly sets target scale (called by middle-pinch zoom or desktop scroll).
+   * Smoothly sets target scale (called by two-hand middle-pinch zoom or desktop scroll).
    */
   setTargetScale(scale) {
     this.targetScale = THREE.MathUtils.clamp(scale, this.minScale, this.maxScale);
@@ -969,9 +1121,11 @@ export class SolarSystemManager {
       isInXR ? this.defaultPosition : new THREE.Vector3(0, 1.24, -1.08)
     );
     this.root.rotation.set(0, 0, 0);
-    // Return any grabbed or thrown planets cleanly
+    this.areaLocked = false;
+    this.focusedBodyId = null;
+    this.resetAllPlanetSizes();
     for (const r of this.bodies) {
-      if (r.state === 'grabbed' || r.state === 'thrown') {
+      if (r.state === 'grabbed' || r.state === 'thrown' || r.state === 'stuck') {
         r.state = 'returning';
       }
     }
@@ -1002,21 +1156,38 @@ export class SolarSystemManager {
     );
     this.root.scale.setScalar(this.currentScale);
 
+    this.lockPulse = Math.max(0, this.lockPulse - dt * 1.8);
+    const bgDim = fades.bgDimFactor ?? 1.0;
+
     // Sun world position for accurate atmospheric day/night rim shaders
     this.bodies[0].mesh.getWorldPosition(this._sunWorldPos);
+    const camPos = camera ? camera.getWorldPosition(this._tmpVecB) : null;
 
-    // Update lighting & outer grab gimbal
-    this.sunLight.intensity = 3.6 * fades.sun;
-    const gimbalTarget = this.systemGrabbed ? 0.85 : this.systemHovered ? 0.56 : 0.22;
-    this.gimbalLineMat.opacity = gimbalTarget * fades.orbits;
-    this.gimbalTickMat.opacity = (gimbalTarget + 0.08) * fades.orbits;
-    this.gimbalDiamondMat.opacity = (this.systemGrabbed ? 0.95 : this.systemHovered ? 0.8 : 0.42) * fades.orbits;
+    // Update lighting & outer area-lock gimbal
+    const sunFocusFactor = this.focusedBodyId === 'sun' ? 1.0 : bgDim;
+    this.sunLight.intensity = 3.6 * fades.sun * THREE.MathUtils.lerp(0.65, 1.0, sunFocusFactor);
+
+    const gimbalColorHex = this.areaLocked ? 0xf4b860 : 0x8cc9ff;
+    this.gimbalLineMat.color.setHex(gimbalColorHex);
+    this.gimbalTickMat.color.setHex(this.areaLocked ? 0xffe0a3 : 0xc2e1ff);
+    this.gimbalDiamondMat.color.setHex(this.areaLocked ? 0xffc66e : 0x8cc9ff);
+
+    const gimbalTarget = this.systemGrabbed
+      ? 0.85
+      : this.areaLocked
+      ? 0.42 + this.lockPulse * 0.55
+      : this.systemHovered
+      ? 0.56
+      : 0.22 + this.lockPulse * 0.4;
+    this.gimbalLineMat.opacity = gimbalTarget * fades.orbits * bgDim;
+    this.gimbalTickMat.opacity = (gimbalTarget + 0.08) * fades.orbits * bgDim;
+    this.gimbalDiamondMat.opacity = (this.areaLocked ? 0.82 : this.systemGrabbed ? 0.95 : 0.42) * fades.orbits * bgDim;
     for (const d of this.gimbalDiamonds) {
-      d.rotation.y = elapsed * 0.9;
+      d.rotation.y = this.areaLocked ? 0 : elapsed * 0.9;
     }
 
     // Update Asteroid Belt
-    this.asteroidMat.opacity = 0.82 * fades.asteroids;
+    this.asteroidMat.opacity = 0.82 * fades.asteroids * bgDim;
     if (!this.orbitsPaused) {
       this.asteroidGroup.rotation.y += dt * 0.028 * this.timeScale;
     }
@@ -1027,29 +1198,70 @@ export class SolarSystemManager {
     for (const record of this.bodies) {
       record.pokePulse = Math.max(0, record.pokePulse - dt * 1.9);
 
+      // Smooth independent per-planet scaling (settable while paused)
+      record.currentPlanetScale = THREE.MathUtils.lerp(
+        record.currentPlanetScale,
+        record.targetPlanetScale,
+        Math.min(1, dt * 8.5)
+      );
+      record.unit.scale.setScalar(record.currentPlanetScale);
+
+      const isSelected = this.selectedBodyId === record.id;
+      const isFocused = this.focusedBodyId === record.id || record.state === 'stuck' || record.state === 'grabbed';
+      const bodyDim = isFocused ? 1.0 : bgDim;
+
+      // Selection / Stuck halo ring billboarded toward viewer
+      if (record.selectionRing && record.selRingMat) {
+        const ringGoal =
+          record.state === 'stuck'
+            ? 0.88
+            : isSelected && this.orbitsPaused
+            ? 0.78
+            : isSelected
+            ? 0.42
+            : 0;
+        record.selRingMat.opacity = THREE.MathUtils.lerp(
+          record.selRingMat.opacity,
+          ringGoal * fades.master,
+          Math.min(1, dt * 8)
+        );
+        if (record.selRingMat.opacity > 0.01 && camPos) {
+          record.selectionRing.lookAt(camPos);
+          const pulse = 1.0 + 0.05 * Math.sin(elapsed * 2.8);
+          record.selectionRing.scale.setScalar(pulse);
+        }
+      }
+
       if (record.isStar) {
+        const sFade = fades.sun * bodyDim;
         record.sunMat.uniforms.uTime.value = elapsed;
-        record.sunMat.uniforms.uOpacity.value = fades.sun;
+        record.sunMat.uniforms.uOpacity.value = sFade;
         record.sunMat.uniforms.uPulse.value = record.pokePulse;
-        record.coronaMat.opacity = 0.82 * fades.sun * (0.94 + 0.06 * Math.sin(elapsed * 2.1));
-        record.outerCoronaMat.opacity = 0.36 * fades.sun * (0.9 + 0.1 * Math.cos(elapsed * 1.4));
+        record.coronaMat.opacity = 0.82 * sFade * (0.94 + 0.06 * Math.sin(elapsed * 2.1));
+        record.outerCoronaMat.opacity = 0.36 * sFade * (0.9 + 0.1 * Math.cos(elapsed * 1.4));
         record.mesh.rotation.y += dt * record.data.rotationSpeed;
-        record.unit.visible = fades.sun > 0.005;
+        record.unit.visible = sFade > 0.005;
         continue;
       }
 
-      const pFade = fades.planetAt(record.index - 1, totalPlanets);
+      const rawFade = fades.planetAt(record.index - 1, totalPlanets);
+      const pFade = isFocused ? Math.max(rawFade, 0.98) : rawFade * bodyDim;
       record.baseFade = pFade;
       record.unit.visible = pFade > 0.005;
 
-      // Advance orbital position
-      if (!this.orbitsPaused && record.state !== 'grabbed' && record.state !== 'thrown') {
+      // Advance orbital position only when playing and orbiting
+      if (
+        !this.orbitsPaused &&
+        record.state !== 'grabbed' &&
+        record.state !== 'thrown' &&
+        record.state !== 'stuck'
+      ) {
         record.orbitAngle += dt * record.data.orbitSpeed * this.timeScale;
       }
       this._computeOrbitSlot(record, record.orbitSlotPos);
       record.slotMarker.position.copy(record.orbitSlotPos);
 
-      // Update planet world-local positioning based on grab / throw state
+      // Update planet world-local positioning based on state
       if (record.state === 'orbiting') {
         record.unit.position.copy(record.orbitSlotPos);
         record.unit.quaternion.slerp(record.homeQuat, Math.min(1, dt * 6.0));
@@ -1062,18 +1274,27 @@ export class SolarSystemManager {
         record.slotMarker.rotation.z = elapsed * 1.5;
       } else if (record.state === 'thrown') {
         record.throwTimer += dt;
-        record.unit.position.addScaledVector(record.throwVelocityLocal, dt);
-        // Silky space drag slows the tossed planet smoothly before gliding home
-        const drag = Math.exp(-dt * 4.4);
-        record.throwVelocityLocal.multiplyScalar(drag);
+        // Glide smoothly toward the comfortable landing spot and STICK there!
+        record.unit.position.lerp(record.stuckLocalPos, Math.min(1, dt * 7.5));
         this._updateTetherCurve(record);
-        record.tetherMat.opacity = THREE.MathUtils.lerp(record.tetherMat.opacity, 0.85 * pFade, Math.min(1, dt * 12));
-        record.slotMarkerMat.opacity = THREE.MathUtils.lerp(record.slotMarkerMat.opacity, 0.8 * pFade, Math.min(1, dt * 12));
-        if (record.throwTimer >= 0.44 || record.throwVelocityLocal.length() < 0.08) {
-          record.state = 'returning';
+        record.tetherMat.opacity = THREE.MathUtils.lerp(record.tetherMat.opacity, 0.8 * pFade, Math.min(1, dt * 12));
+        record.slotMarkerMat.opacity = THREE.MathUtils.lerp(record.slotMarkerMat.opacity, 0.68 * pFade, Math.min(1, dt * 12));
+        if (record.throwTimer >= 0.42 || record.unit.position.distanceTo(record.stuckLocalPos) < 0.012) {
+          record.unit.position.copy(record.stuckLocalPos);
+          record.state = 'stuck';
         }
+      } else if (record.state === 'stuck') {
+        // Stick smoothly right where thrown with a calm subtle zero-gravity float
+        record.unit.position.set(
+          record.stuckLocalPos.x,
+          record.stuckLocalPos.y + Math.sin(elapsed * 1.6) * 0.008,
+          record.stuckLocalPos.z
+        );
+        this._updateTetherCurve(record);
+        record.tetherMat.opacity = THREE.MathUtils.lerp(record.tetherMat.opacity, 0.42 * pFade, Math.min(1, dt * 6));
+        record.slotMarkerMat.opacity = THREE.MathUtils.lerp(record.slotMarkerMat.opacity, 0.45 * pFade, Math.min(1, dt * 6));
       } else if (record.state === 'returning') {
-        record.unit.position.lerp(record.orbitSlotPos, Math.min(1, dt * 4.2));
+        record.unit.position.lerp(record.orbitSlotPos, Math.min(1, dt * 4.5));
         record.unit.quaternion.slerp(record.homeQuat, Math.min(1, dt * 4.5));
         this._updateTetherCurve(record);
         const dist = record.unit.position.distanceTo(record.orbitSlotPos);
@@ -1087,10 +1308,10 @@ export class SolarSystemManager {
         }
       }
 
-      // Gentle natural diurnal spin around the planet's axis (no pinch/grab-driven rotation)
+      // Gentle natural diurnal spin around the planet's axis
       record.spinGroup.rotation.y += dt * record.data.rotationSpeed;
 
-      // Apply fade-in/fade-out opacities
+      // Apply fade-in/fade-out + soft-black focus dim opacities
       record.planetMat.opacity = pFade;
       if (record.cloudsMat) {
         record.cloudsMat.opacity = 0.62 * pFade;
@@ -1104,15 +1325,19 @@ export class SolarSystemManager {
         record.ringMat.opacity = (record.data.ringTexture ? 0.92 : 0.42) * pFade;
       }
 
-      // Orbit line highlight on hover / grab
-      const highlight = Math.max(record.hoverLevel, record.axisHoverLevel, record.state === 'grabbed' ? 1 : 0);
-      record.orbitMat.opacity = (0.18 + highlight * 0.55) * fades.orbits;
+      // Orbit line highlight on hover / grab / stuck
+      const highlight = Math.max(
+        record.hoverLevel,
+        record.axisHoverLevel,
+        record.state === 'grabbed' || record.state === 'stuck' ? 1 : 0
+      );
+      record.orbitMat.opacity = (0.18 + highlight * 0.55) * fades.orbits * bodyDim;
 
       // Grabbable Axis Pole visual responsiveness
       if (record.axisAssembly) {
         const axBoost = Math.max(
           record.axisHoverLevel,
-          record.state === 'grabbed' ? 1.0 : 0,
+          record.state === 'grabbed' || record.state === 'stuck' ? 1.0 : 0,
           this.showAllAxes ? 0.65 : 0
         );
         record.axisAssembly.rodMat.opacity = (0.24 + axBoost * 0.68) * pFade;
@@ -1126,11 +1351,9 @@ export class SolarSystemManager {
         }
       }
 
-      // Gentle scale pop on poke
       const pop = 1.0 + record.pokePulse * 0.14;
       record.mesh.scale.setScalar(pop);
 
-      // Decay hover flags gently (refreshed each frame by hand/desktop raycasters)
       record.hoverLevel = THREE.MathUtils.lerp(record.hoverLevel, 0, Math.min(1, dt * 8));
       record.axisHoverLevel = THREE.MathUtils.lerp(record.axisHoverLevel, 0, Math.min(1, dt * 8));
     }
@@ -1159,7 +1382,7 @@ export class SolarSystemManager {
       }
     }
 
-    // Update expanding poke shockwave ripples (billboarded toward user camera!)
+    // Update expanding poke / throw shockwave ripples
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rip = this.ripples[i];
       rip.age += dt;
@@ -1174,8 +1397,8 @@ export class SolarSystemManager {
       const easeOut = 1 - Math.pow(1 - p, 3);
       rip.mesh.scale.setScalar(1.0 + easeOut * 1.9);
       rip.mat.opacity = (1 - p) * 0.85;
-      if (camera) {
-        rip.mesh.lookAt(camera.getWorldPosition(this._tmpVecB));
+      if (camPos) {
+        rip.mesh.lookAt(camPos);
       }
     }
   }

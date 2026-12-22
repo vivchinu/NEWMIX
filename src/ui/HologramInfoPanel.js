@@ -163,6 +163,26 @@ export class HologramInfoPanel {
   }
 
   /**
+   * Preloads primary NASA archive photographs at startup so opening any planet's
+   * 3D Observatory Window displays its NASA photo instantaneously.
+   */
+  preloadPhotos(bodies) {
+    if (!Array.isArray(bodies)) return;
+    for (const rec of bodies) {
+      const first = rec?.data?.photos?.[0];
+      if (!first?.file || this.loadedImages.has(first.file)) continue;
+      const img = new Image();
+      img.onload = () => {
+        this.loadedImages.set(first.file, img);
+        if (this.isOpen && this.activeRecord?.data?.photos?.[this.photoIndex]?.file === first.file) {
+          this._redrawCanvas(img, first);
+        }
+      };
+      img.src = first.file;
+    }
+  }
+
+  /**
    * Computes curved surface Z offset so elements follow the panoramic arc smoothly.
    */
   _curveZ(x) {
@@ -364,18 +384,25 @@ export class HologramInfoPanel {
   }
 
   _buildButtons() {
-    // 4 clean spatial buttons sitting proud of the curved bottom bar
+    // 6 clean spatial buttons along the curved bottom bar (including per-planet SIZE - / SIZE + when paused!)
     const defs = [
-      { id: 'tab_overview', label: 'OVERVIEW', x: -0.225, y: -0.175, w: 0.135, h: 0.042 },
-      { id: 'tab_science', label: 'SCIENCE', x: -0.075, y: -0.175, w: 0.135, h: 0.042 },
-      { id: 'next_photo', label: 'NEXT PHOTO', x: 0.105, y: -0.175, w: 0.165, h: 0.042 },
-      { id: 'close', label: 'CLOSE', x: 0.258, y: -0.175, w: 0.105, h: 0.042 },
+      { id: 'tab_overview', label: 'OVERVIEW', x: -0.246, y: -0.175, w: 0.106, h: 0.042 },
+      { id: 'tab_science', label: 'SCIENCE', x: -0.132, y: -0.175, w: 0.100, h: 0.042 },
+      { id: 'size_down', label: 'SIZE −', x: -0.028, y: -0.175, w: 0.088, h: 0.042 },
+      { id: 'size_up', label: 'SIZE +', x: 0.068, y: -0.175, w: 0.088, h: 0.042 },
+      { id: 'next_photo', label: 'PHOTO', x: 0.168, y: -0.175, w: 0.092, h: 0.042 },
+      { id: 'close', label: 'CLOSE', x: 0.266, y: -0.175, w: 0.088, h: 0.042 },
     ];
 
     this.buttons = [];
     for (const d of defs) {
       const mat = new THREE.MeshBasicMaterial({
-        color: d.id === 'close' ? 0xf28b74 : 0x8cc9ff,
+        color:
+          d.id === 'close'
+            ? 0xf28b74
+            : d.id === 'size_up' || d.id === 'size_down'
+            ? 0xffd28a
+            : 0x8cc9ff,
         transparent: true,
         opacity: 0.0,
         blending: THREE.AdditiveBlending,
@@ -384,7 +411,6 @@ export class HologramInfoPanel {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h), mat);
       const bz = this._curveZ(d.x) + 0.01;
       mesh.position.set(d.x, d.y, bz);
-      // Slight inward yaw so button plane aligns tangentially with the curved glass
       mesh.rotation.y = -Math.asin(THREE.MathUtils.clamp(d.x / this.curveRadius, -0.5, 0.5));
       mesh.renderOrder = 29;
       mesh.userData = { kind: 'panelButton', buttonId: d.id };
@@ -493,6 +519,20 @@ export class HologramInfoPanel {
     this._loadCurrentPhotoAndRedraw();
   }
 
+  setPausedContext(isPaused) {
+    if (this.isPausedContext === !!isPaused) return;
+    this.isPausedContext = !!isPaused;
+    if (this.isOpen && this.activeRecord) {
+      this._loadCurrentPhotoAndRedraw();
+    }
+  }
+
+  refreshDisplay() {
+    if (this.isOpen && this.activeRecord) {
+      this._loadCurrentPhotoAndRedraw();
+    }
+  }
+
   hide() {
     this.isOpen = false;
     this.pinnedWorldAnchor = null;
@@ -506,12 +546,19 @@ export class HologramInfoPanel {
       this.setTab('overview');
     } else if (buttonId === 'tab_science') {
       this.setTab('science');
+    } else if (buttonId === 'size_up') {
+      this.callbacks.onPlanetSizeDelta?.(this.activeRecord?.id, 0.25);
+      this._loadCurrentPhotoAndRedraw();
+    } else if (buttonId === 'size_down') {
+      this.callbacks.onPlanetSizeDelta?.(this.activeRecord?.id, -0.25);
+      this._loadCurrentPhotoAndRedraw();
     } else if (buttonId === 'next_photo') {
       this.cyclePhoto();
       this.callbacks.onPhotoCycle?.();
     } else if (buttonId === 'close') {
+      const closedId = this.activeRecord?.id || null;
       this.hide();
-      this.callbacks.onClose?.();
+      this.callbacks.onClose?.(closedId);
     }
   }
 
@@ -561,15 +608,13 @@ export class HologramInfoPanel {
       }
     };
     img.onerror = () => {
-      if (data.texture) {
-        const fb = new Image();
-        fb.onload = () => {
-          this.loadedImages.set(photo.file, fb);
-          if (this.activeRecord?.data === data) {
-            this._redrawCanvas(fb, photo);
-          }
-        };
-        fb.src = data.texture;
+      // Zero-network fallback to already-loaded NASA planet surface image in memory
+      const texImg = this.activeRecord?.planetMat?.map?.image || this.activeRecord?.sunMat?.uniforms?.uMap?.value?.image;
+      if (texImg) {
+        this.loadedImages.set(photo.file, texImg);
+        if (this.activeRecord?.data === data) {
+          this._redrawCanvas(texImg, photo);
+        }
       }
     };
     img.src = photo.file;
@@ -629,8 +674,10 @@ export class HologramInfoPanel {
 
     ctx.font = '600 19px "JetBrains Mono", monospace';
     ctx.fillStyle = accent;
-    const sourceBadge = this.openedByThrow ? 'THROW-REVEAL OBSERVATORY' : 'NASA DEEP SPACE OBSERVATORY';
-    ctx.fillText(`${sourceBadge}  ·  ${(data.nasaMission || 'NASA ARCHIVE').toUpperCase()}`, 128, 53);
+    const pScale = this.activeRecord?.targetPlanetScale || 1.0;
+    const scaleTag = Math.abs(pScale - 1.0) > 0.02 ? `  ·  SIZE ${pScale.toFixed(2)}×` : '';
+    const sourceBadge = this.openedByThrow ? 'PINNED IN SPACE · THROW INSPECT' : 'NASA DEEP SPACE OBSERVATORY';
+    ctx.fillText(`${sourceBadge}  ·  ${(data.nasaMission || 'NASA ARCHIVE').toUpperCase()}${scaleTag}`, 128, 53);
 
     // Big editorial display planet title
     ctx.font = '700 66px "Space Grotesk", system-ui, sans-serif';
@@ -770,14 +817,23 @@ export class HologramInfoPanel {
       const isActiveTab =
         (btn.id === 'tab_overview' && this.activeTab === 'overview') ||
         (btn.id === 'tab_science' && this.activeTab === 'science');
+      const isSizeBtn = btn.id === 'size_up' || btn.id === 'size_down';
+      const labelText = btn.id === 'close' && this.openedByThrow ? 'RETURN' : btn.label;
 
-      this._roundRect(ctx, bx, by, bw, bh, 16);
+      this._roundRect(ctx, bx, by, bw, bh, 15);
       if (btn.id === 'close') {
-        ctx.fillStyle = 'rgba(242, 120, 96, 0.16)';
-        ctx.strokeStyle = 'rgba(248, 146, 126, 0.58)';
+        ctx.fillStyle = 'rgba(242, 120, 96, 0.18)';
+        ctx.strokeStyle = 'rgba(248, 146, 126, 0.62)';
       } else if (isActiveTab) {
         ctx.fillStyle = this._hexAlpha(accent, 0.28);
         ctx.strokeStyle = this._hexAlpha(accent, 0.9);
+      } else if (isSizeBtn) {
+        ctx.fillStyle = this.isPausedContext
+          ? 'rgba(244, 184, 96, 0.22)'
+          : 'rgba(255, 255, 255, 0.03)';
+        ctx.strokeStyle = this.isPausedContext
+          ? 'rgba(255, 212, 138, 0.85)'
+          : 'rgba(180, 200, 230, 0.20)';
       } else {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
         ctx.strokeStyle = 'rgba(180, 214, 255, 0.36)';
@@ -786,11 +842,16 @@ export class HologramInfoPanel {
       ctx.lineWidth = 2.2;
       ctx.stroke();
 
-      ctx.font = '700 20px "JetBrains Mono", monospace';
-      ctx.fillStyle = isActiveTab ? '#ffffff' : 'rgba(232, 242, 255, 0.90)';
+      ctx.font = '700 18px "JetBrains Mono", monospace';
+      ctx.fillStyle =
+        isSizeBtn && !this.isPausedContext
+          ? 'rgba(180, 198, 224, 0.44)'
+          : isActiveTab
+          ? '#ffffff'
+          : 'rgba(235, 244, 255, 0.94)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(btn.label, cx, cy + 1);
+      ctx.fillText(labelText, cx, cy + 1);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
     }
@@ -1075,26 +1136,33 @@ export class HologramInfoPanel {
     this.activeRecord.mesh.getWorldPosition(this._tmpPlanetPos);
 
     if (this.pinnedWorldAnchor) {
-      // Opened by throwing the planet away: place comfortably near the throw destination facing the user
+      // Planet is STUCK where thrown: place curved Observatory Window right beside it facing the user
       this._tmpDir.subVectors(this.pinnedWorldAnchor, this._tmpCamPos);
       const rawDist = this._tmpDir.length();
       if (rawDist > 0.001) this._tmpDir.divideScalar(rawDist);
-      const clampedDist = THREE.MathUtils.clamp(rawDist, 0.72, 1.55);
-      this.targetPos.copy(this._tmpCamPos).addScaledVector(this._tmpDir, clampedDist);
-      this.targetPos.y = THREE.MathUtils.clamp(this.targetPos.y, 1.05, 1.72);
+      const clampedDist = THREE.MathUtils.clamp(rawDist, 0.72, 1.52);
+
+      // Compute viewer-right horizontal vector so the panel floats cleanly next to the stuck planet
+      const viewRight = new THREE.Vector3().crossVectors(this._tmpDir, this._tmpUp).normalize();
+      this.targetPos
+        .copy(this._tmpCamPos)
+        .addScaledVector(this._tmpDir, clampedDist)
+        .addScaledVector(viewRight, 0.24);
+      this.targetPos.y = THREE.MathUtils.clamp(this.pinnedWorldAnchor.y + 0.09, 1.06, 1.70);
     } else {
-      // Opened by poke/click: float cleanly forward and above the poked planet
+      // Opened by poke/click: float cleanly forward and above the (potentially enlarged) planet
       this._tmpDir.subVectors(this._tmpCamPos, this._tmpPlanetPos);
       const distToCam = this._tmpDir.length();
       if (distToCam > 0.001) this._tmpDir.divideScalar(distToCam);
 
-      const liftY = Math.max(0.24, this.activeRecord.data.radius * 1.4 + 0.18);
+      const scaledR = this.activeRecord.data.radius * (this.activeRecord.currentPlanetScale || 1.0);
+      const liftY = Math.max(0.28, scaledR * 1.75 + 0.22);
       const pullTowardUser = Math.min(0.52, distToCam * 0.34);
       this.targetPos
         .copy(this._tmpPlanetPos)
         .addScaledVector(this._tmpDir, pullTowardUser)
         .addScaledVector(this._tmpUp, liftY);
-      this.targetPos.y = THREE.MathUtils.clamp(this.targetPos.y, 1.04, 1.72);
+      this.targetPos.y = THREE.MathUtils.clamp(this.targetPos.y, 1.08, 1.76);
     }
 
     if (!this.initializedPos) {
