@@ -1,0 +1,20 @@
+{
+  "name": "newmix-nasa-mr-solar-system",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "NASA Mixed Reality Solar System WebXR experience for Meta Quest 3 with hand tracking, middle-pinch zoom, axial planet grabbing, fingertip poke telemetry, and cosmic starfield fade effects.",
+  "scripts": {
+    "dev": "vite --host",
+    "dev:http": "VITE_DISABLE_SSL=1 vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-basic-ssl": "^2.0.0",
+    "vite": "^6.2.0"
+  }
+}

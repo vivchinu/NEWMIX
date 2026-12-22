@@ -1,0 +1,247 @@
+import * as THREE from 'three';
+
+/**
+ * SpatialControlBar — Minimal floating 3D Mixed Reality Dock positioned comfortably
+ * below the solar system rim so Quest 3 users can poke controls with bare hands:
+ *  - Fade Out / Fade In (choreographed cosmic dissolve & reveal)
+ *  - Pause / Play Orbits
+ *  - Stars Depth (MR / Full / Min)
+ *  - Show/Hide Bright Axes
+ *  - Reset Scale & Position
+ *  - Audio Toggle
+ */
+export class SpatialControlBar {
+  constructor(scene, callbacks = {}) {
+    this.scene = scene;
+    this.callbacks = callbacks;
+
+    this.group = new THREE.Group();
+    this.group.name = 'SpatialControlBar';
+    this.group.position.set(0, 0.84, -0.78);
+    this.group.rotation.x = -0.32; // ergonomic desk-console tilt toward eyes
+    this.scene.add(this.group);
+
+    this.visibleInXR = true;
+    this.statusText = 'MIDDLE PINCH: ZOOM  ·  PINCH AXIS: GRAB PLANET  ·  POKE: NASA INFO';
+
+    this.buttons = [
+      { id: 'fade', label: 'FADE OUT', active: false },
+      { id: 'pause', label: 'PAUSE', active: false },
+      { id: 'stars', label: 'STARS: MR', active: true },
+      { id: 'axes', label: 'AXES', active: false },
+      { id: 'reset', label: 'RESET', active: false },
+      { id: 'audio', label: 'AUDIO ON', active: true },
+    ];
+
+    this._buildDock();
+  }
+
+  _buildDock() {
+    const btnW = 0.115;
+    const btnH = 0.044;
+    const gap = 0.012;
+    const totalW = this.buttons.length * btnW + (this.buttons.length - 1) * gap;
+    const startX = -totalW / 2 + btnW / 2;
+
+    // Subtle frosted glass backing bar
+    const backGeo = new THREE.PlaneGeometry(totalW + 0.044, 0.115);
+    this.backMat = new THREE.MeshBasicMaterial({
+      color: 0x09101d,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const backMesh = new THREE.Mesh(backGeo, this.backMat);
+    backMesh.position.set(0, 0.014, -0.004);
+    this.group.add(backMesh);
+
+    // Thin hairline dock border
+    const bw = (totalW + 0.044) / 2;
+    const bh = 0.115 / 2;
+    const borderPts = [
+      new THREE.Vector3(-bw, 0.014 - bh, -0.002),
+      new THREE.Vector3(bw, 0.014 - bh, -0.002),
+      new THREE.Vector3(bw, 0.014 + bh, -0.002),
+      new THREE.Vector3(-bw, 0.014 + bh, -0.002),
+    ];
+    this.borderMat = new THREE.LineBasicMaterial({
+      color: 0x8cc9ff,
+      transparent: true,
+      opacity: 0.35,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(borderPts), this.borderMat));
+
+    // Top live telemetry / gesture hint strip
+    this.statusCanvas = document.createElement('canvas');
+    this.statusCanvas.width = 1024;
+    this.statusCanvas.height = 64;
+    this.statusCtx = this.statusCanvas.getContext('2d');
+    this.statusTex = new THREE.CanvasTexture(this.statusCanvas);
+    this.statusTex.colorSpace = THREE.SRGBColorSpace;
+    this.statusMat = new THREE.MeshBasicMaterial({
+      map: this.statusTex,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const statusMesh = new THREE.Mesh(new THREE.PlaneGeometry(totalW + 0.02, 0.032), this.statusMat);
+    statusMesh.position.set(0, 0.048, 0.001);
+    this.group.add(statusMesh);
+    this._redrawStatus();
+
+    // Individual pokeable 3D glass pill buttons
+    this.buttons.forEach((btn, i) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 96;
+      const ctx = canvas.getContext('2d');
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      });
+
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(btnW, btnH), mat);
+      mesh.position.set(startX + i * (btnW + gap), -0.008, 0.006);
+      mesh.userData = { kind: 'dockButton', buttonId: btn.id };
+      this.group.add(mesh);
+
+      btn.canvas = canvas;
+      btn.ctx = ctx;
+      btn.tex = tex;
+      btn.mat = mat;
+      btn.mesh = mesh;
+      btn.x = mesh.position.x;
+      btn.y = mesh.position.y;
+      btn.w = btnW;
+      btn.h = btnH;
+      btn.hover = 0;
+      btn.press = 0;
+
+      this._redrawButton(btn);
+    });
+  }
+
+  _redrawStatus() {
+    const ctx = this.statusCtx;
+    const W = this.statusCanvas.width;
+    const H = this.statusCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = '600 22px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(205, 228, 255, 0.88)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(this.statusText, W / 2, H / 2);
+    this.statusTex.needsUpdate = true;
+  }
+
+  _redrawButton(btn) {
+    const ctx = btn.ctx;
+    const W = btn.canvas.width;
+    const H = btn.canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const r = 18;
+    ctx.beginPath();
+    ctx.moveTo(r, 4);
+    ctx.arcTo(W - 4, 4, W - 4, H - 4, r);
+    ctx.arcTo(W - 4, H - 4, 4, H - 4, r);
+    ctx.arcTo(4, H - 4, 4, 4, r);
+    ctx.arcTo(4, 4, W - 4, 4, r);
+    ctx.closePath();
+
+    const hovered = btn.hover > 0.25;
+    if (btn.active) {
+      ctx.fillStyle = hovered ? 'rgba(130, 200, 255, 0.34)' : 'rgba(110, 184, 255, 0.22)';
+      ctx.strokeStyle = 'rgba(155, 214, 255, 0.82)';
+    } else {
+      ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = hovered ? 'rgba(255, 224, 168, 0.72)' : 'rgba(255, 255, 255, 0.22)';
+    }
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.font = '700 24px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#f5f9ff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(btn.label, W / 2, H / 2 + 1);
+    btn.tex.needsUpdate = true;
+  }
+
+  setStatusText(text) {
+    if (text === this.statusText) return;
+    this.statusText = text;
+    this._redrawStatus();
+  }
+
+  setButtonState(id, label, active) {
+    const btn = this.buttons.find((b) => b.id === id);
+    if (!btn) return;
+    if (label !== undefined) btn.label = label;
+    if (active !== undefined) btn.active = active;
+    this._redrawButton(btn);
+  }
+
+  setXRVisible(visible) {
+    this.group.visible = !!visible;
+  }
+
+  getInteractiveMeshes() {
+    if (!this.group.visible) return [];
+    return this.buttons.map((b) => b.mesh);
+  }
+
+  triggerButton(buttonId) {
+    const btn = this.buttons.find((b) => b.id === buttonId);
+    if (!btn) return;
+    btn.press = 1.0;
+    this.callbacks.onAction?.(buttonId);
+  }
+
+  checkFingertipPoke(tipWorldPos) {
+    if (!this.group.visible) return null;
+    const localTip = tipWorldPos.clone();
+    this.group.worldToLocal(localTip);
+    if (Math.abs(localTip.z) > 0.036) return null;
+
+    for (const btn of this.buttons) {
+      if (
+        Math.abs(localTip.x - btn.x) <= btn.w * 0.55 &&
+        Math.abs(localTip.y - btn.y) <= btn.h * 0.65
+      ) {
+        return btn.id;
+      }
+    }
+    return null;
+  }
+
+  setButtonHover(buttonId) {
+    const btn = this.buttons.find((b) => b.id === buttonId);
+    if (btn) btn.hover = 1.0;
+  }
+
+  update(dt, camera, isInXR) {
+    // Only display the floating 3D dock inside Quest 3 XR sessions (desktop has its crisp 2D HUD)
+    this.group.visible = isInXR && this.visibleInXR;
+    if (!this.group.visible) return;
+
+    for (const btn of this.buttons) {
+      const prevHov = btn.hover > 0.25;
+      btn.hover = THREE.MathUtils.lerp(btn.hover, 0, Math.min(1, dt * 8));
+      btn.press = THREE.MathUtils.lerp(btn.press, 0, Math.min(1, dt * 10));
+      btn.mesh.position.z = 0.006 - btn.press * 0.008;
+      if ((btn.hover > 0.25) !== prevHov) {
+        this._redrawButton(btn);
+      }
+    }
+  }
+}

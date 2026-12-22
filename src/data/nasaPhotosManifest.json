@@ -1,0 +1,182 @@
+{
+  "sun": [
+    {
+      "file": "./nasa-photos/sun_1.jpg",
+      "nasaId": "GSFC_20171208_Archive_e002057",
+      "title": "Great Ball of Fire - Activity from August 1 CME Subsides",
+      "center": "GSFC",
+      "date": "2017-12-08",
+      "credit": "NASA/GSFC"
+    },
+    {
+      "file": "./nasa-photos/sun_2.jpg",
+      "nasaId": "GSFC_20171208_Archive_e001208",
+      "title": "NASA's SDO Shows Images of Significant Solar Flare",
+      "center": "GSFC",
+      "date": "2017-12-08",
+      "credit": "NASA/GSFC"
+    }
+  ],
+  "mercury": [
+    {
+      "file": "./nasa-photos/mercury_1.jpg",
+      "nasaId": "PIA15162",
+      "title": "Mercury Globe: 0\u00b0N, 180\u00b0E",
+      "center": "JPL",
+      "date": "2011-12-01",
+      "credit": "NASA/Johns Hopkins University Applied Physics Laboratory/Carnegie Institution of Washington"
+    },
+    {
+      "file": "./nasa-photos/mercury_2.jpg",
+      "nasaId": "PIA11364",
+      "title": "Mercury True Color is in the Eye of the Beholder",
+      "center": "JPL",
+      "date": "2008-10-14",
+      "credit": "NASA/Johns Hopkins University Applied Physics Laboratory/Arizona State University/Carnegie Institution of    Washington"
+    }
+  ],
+  "venus": [
+    {
+      "file": "./nasa-photos/venus_1.jpg",
+      "nasaId": "PIA00104",
+      "title": "Venus - Computer Simulated Global View Centered at 180 Degrees East Longitude",
+      "center": "JPL",
+      "date": "1996-11-12",
+      "credit": "NASA/JPL"
+    },
+    {
+      "file": "./nasa-photos/venus_2.jpg",
+      "nasaId": "PIA00271",
+      "title": "Venus - Computer Simulated Global View of the Northern Hemisphere",
+      "center": "JPL",
+      "date": "1996-07-18",
+      "credit": "NASA/JPL"
+    }
+  ],
+  "earth": [
+    {
+      "file": "./nasa-photos/earth_1.jpg",
+      "nasaId": "GSFC_20171208_Archive_e001386",
+      "title": "Most Amazing High Definition Image of Earth - Blue Marble 2012",
+      "center": "GSFC",
+      "date": "2017-12-08",
+      "credit": "NASA/GSFC"
+    },
+    {
+      "file": "./nasa-photos/earth_2.jpg",
+      "nasaId": "GSFC_20171208_Archive_e002131",
+      "title": "NASA Blue Marble 2007 West",
+      "center": "GSFC",
+      "date": "2017-12-08",
+      "credit": "NASA/GSFC"
+    }
+  ],
+  "moon": [
+    {
+      "file": "./nasa-photos/moon_1.jpg",
+      "nasaId": "GSFC_20171208_Archive_e001861",
+      "title": "Full Moon",
+      "center": "GSFC",
+      "date": "2017-12-08",
+      "credit": "NASA/GSFC"
+    },
+    {
+      "file": "./nasa-photos/moon_2.jpg",
+      "nasaId": "GSFC_20171208_Archive_e001857",
+      "title": "New Moon",
+      "center": "GSFC",
+      "date": "2017-12-08",
+      "credit": "NASA/GSFC"
+    }
+  ],
+  "mars": [
+    {
+      "file": "./nasa-photos/mars_1.jpg",
+      "nasaId": "PIA00407",
+      "title": "Global Color Views of Mars",
+      "center": "JPL",
+      "date": "1998-06-08",
+      "credit": "NASA/JPL/USGS"
+    },
+    {
+      "file": "./nasa-photos/mars_2.jpg",
+      "nasaId": "PIA24546",
+      "title": "Mastcam-Z Views Santa Cruz on Mars",
+      "center": "JPL",
+      "date": "2021-05-11",
+      "credit": "NASA/JPL-Caltech/ASU/MSSS"
+    }
+  ],
+  "jupiter": [
+    {
+      "file": "./nasa-photos/jupiter_1.jpg",
+      "nasaId": "PIA21775",
+      "title": "Jupiter's Great Red Spot in True Color",
+      "center": "JPL",
+      "date": "2017-07-27",
+      "credit": "NASA/JPL"
+    },
+    {
+      "file": "./nasa-photos/jupiter_2.jpg",
+      "nasaId": "PIA22946",
+      "title": "Jupiter Marble",
+      "center": "JPL",
+      "date": "2019-03-21",
+      "credit": "NASA/JPL"
+    }
+  ],
+  "saturn": [
+    {
+      "file": "./nasa-photos/saturn_1.jpg",
+      "nasaId": "PIA11141",
+      "title": "Saturn \u2026 Four Years On",
+      "center": "JPL",
+      "date": "2008-12-30",
+      "credit": "NASA/JPL/Space Science Institute"
+    },
+    {
+      "file": "./nasa-photos/saturn_2.jpg",
+      "nasaId": "PIA08329",
+      "title": "In Saturn Shadow",
+      "center": "JPL",
+      "date": "2006-10-11",
+      "credit": "NASA/JPL/Space Science Institute"
+    }
+  ],
+  "uranus": [
+    {
+      "file": "./nasa-photos/uranus_1.jpg",
+      "nasaId": "PIA18182",
+      "title": "Uranus as seen by NASA Voyager 2",
+      "center": "JPL",
+      "date": "1986-12-18",
+      "credit": "NASA/JPL-Caltech"
+    },
+    {
+      "file": "./nasa-photos/uranus_2.jpg",
+      "nasaId": "PIA00143",
+      "title": "Uranus - Final Image",
+      "center": "JPL",
+      "date": "1996-01-29",
+      "credit": "NASA/JPL"
+    }
+  ],
+  "neptune": [
+    {
+      "file": "./nasa-photos/neptune_1.jpg",
+      "nasaId": "PIA01492",
+      "title": "PIA01492",
+      "center": "JPL",
+      "date": "1998-10-30",
+      "credit": "NASA/JPL"
+    },
+    {
+      "file": "./nasa-photos/neptune_2.jpg",
+      "nasaId": "PIA02245",
+      "title": "Neptune Blue-green Atmosphere",
+      "center": "JPL",
+      "date": "2000-02-16",
+      "credit": "NASA/JPL"
+    }
+  ]
+}

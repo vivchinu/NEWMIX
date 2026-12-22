@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NASA Mixed Reality Solar System — Quest 3 WebXR</title>
+    <meta
+      name="description"
+      content="Explore an interactive NASA Mixed Reality Solar System in your room on Meta Quest 3 with WebXR hand tracking, middle-pinch zoom, axial planet grabbing, and fingertip poke telemetry."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23070b14'/%3E%3Cellipse cx='32' cy='32' rx='24' ry='9' fill='none' stroke='%237cc6ff' stroke-width='2.5' transform='rotate(-22 32 32)'/%3E%3Ccircle cx='32' cy='32' r='11' fill='%23f4b860'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="xr-canvas-container" aria-label="Interactive 3D NASA Solar System"></div>
+
+    <div class="hud-layer" id="hud-layer">
+      <header class="hud-top">
+        <div class="brand-cluster">
+          <div class="brand-eyebrow">NASA IMAGERY · QUEST 3 WEBXR</div>
+          <h1 class="brand-title">Mixed Reality Solar System</h1>
+          <div class="brand-status">
+            <span id="xr-capability-label">Checking WebXR…</span>
+            <span>·</span>
+            <span class="scale-chip" id="scale-readout">SCALE 1.00×</span>
+          </div>
+        </div>
+
+        <nav class="controls-cluster" aria-label="Experience Controls">
+          <button id="btn-enter-mr" class="btn btn-xr" type="button">
+            Enter Mixed Reality
+          </button>
+          <button id="btn-fade" class="btn" type="button" title="Toggle Cosmic Fade-Out / Fade-In">
+            Fade Out
+          </button>
+          <button id="btn-pause" class="btn" type="button" title="Pause or Resume Planetary Orbits">
+            Pause
+          </button>
+          <button id="btn-stars" class="btn is-active" type="button" title="Cycle Cosmic Starfield Depth">
+            Stars: MR
+          </button>
+          <button id="btn-axes" class="btn" type="button" title="Highlight Grabbable Planet Axes">
+            Axes
+          </button>
+          <button id="btn-room" class="btn" type="button" title="Preview Simulated MR Room Backdrop">
+            Room Preview
+          </button>
+          <button id="btn-audio" class="btn is-active" type="button" title="Toggle Cosmic Spatial Audio">
+            Audio
+          </button>
+          <button id="btn-reset" class="btn" type="button" title="Reset Scale & Position">
+            Reset
+          </button>
+          <button id="btn-gestures" class="btn is-active" type="button" title="Toggle Hand Gesture Guide">
+            Guide
+          </button>
+        </nav>
+      </header>
+
+      <footer class="hud-bottom">
+        <aside class="gesture-card" id="gesture-card" aria-label="Quest 3 Hand Tracking Guide">
+          <div class="gesture-card-header">
+            <span class="gesture-card-title">Quest 3 Hand Tracking &amp; Desktop</span>
+          </div>
+          <ul class="gesture-list">
+            <li>
+              <span class="gesture-key">Middle Pinch</span>
+              <span class="gesture-desc">Zoom solar system in / out (1-hand lift or 2-hand spread · Desktop: Scroll)</span>
+            </li>
+            <li>
+              <span class="gesture-key">Pinch Axis</span>
+              <span class="gesture-desc">Grab any planet by its tilted axis poles &amp; rotate in 3D (Desktop: Drag pole)</span>
+            </li>
+            <li>
+              <span class="gesture-key">Fist / Rim Pinch</span>
+              <span class="gesture-desc">Grab, reposition &amp; rotate the solar system in your room (Desktop: Shift+Drag)</span>
+            </li>
+            <li>
+              <span class="gesture-key">Index Poke</span>
+              <span class="gesture-desc">Poke any planet to open its 3D NASA photo &amp; telemetry card (Desktop: Click)</span>
+            </li>
+          </ul>
+        </aside>
+
+        <div class="planet-dock" id="planet-dock" role="toolbar" aria-label="Quick Planet Inspector"></div>
+      </footer>
+    </div>
+
+    <div class="status-toast" id="status-toast" role="status" aria-live="polite"></div>
+
+    <!-- Quest 3 WebXR Launch Info Modal (when clicked on a non-WebXR desktop browser) -->
+    <div class="modal-backdrop" id="xr-modal" role="dialog" aria-modal="true" aria-labelledby="xr-modal-title">
+      <div class="modal-card">
+        <div class="modal-eyebrow">Meta Quest 3 Passthrough Ready</div>
+        <h2 class="modal-title" id="xr-modal-title">Open in Meta Quest Browser</h2>
+        <div class="modal-body">
+          This browser doesn’t report native WebXR <code>immersive-ar</code> passthrough. You can interact with every feature right here on desktop (click planets, drag axis poles, scroll to zoom, toggle Room Preview &amp; Fade), or launch true Mixed Reality on your Quest 3:
+          <ol>
+            <li>Enable <strong>Hand Tracking</strong> in Quest 3 Settings → Movement Tracking.</li>
+            <li>Run <code>npm run dev</code> (HTTPS enabled) and open the LAN <code>https://&lt;your-ip&gt;:5173</code> URL—or a GitHub Pages HTTPS deployment—in <strong>Meta Quest Browser</strong>.</li>
+            <li>Tap <strong>Enter Mixed Reality</strong> and allow passthrough + hand tracking.</li>
+          </ol>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-modal-room" class="btn is-active" type="button">Try Room Preview</button>
+          <button id="btn-modal-close" class="btn" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
