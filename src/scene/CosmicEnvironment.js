@@ -28,42 +28,10 @@ export class CosmicEnvironment {
     this.starIntensity = 0.72;
     this.isInXR = false;
 
-    // Interactive Soft-Black Veil state:
-    // Auto-engages softly when inspecting a thrown/selected planet, AND interactively toggleable/adjustable!
-    this.softBlackMode = 'auto'; // 'auto' | 'on' | 'off'
-    this.focusDimActive = false;
-    this.softBlackStrength = 0.62; // soft cinema dark veil opacity (0..0.82)
-    this.currentSoftBlack = 0.0;
-    this.targetSoftBlack = 0.0;
-
-    this._buildSoftBlackVeil();
     this._buildStarfield();
     this._buildRoomStardust();
     this._buildMilkyWayVeil();
     this._buildShootingStars();
-  }
-
-  /**
-   * Builds a gentle semi-transparent soft-black surrounding immersion dome.
-   * In Quest 3 MR passthrough, this softly dims the physical room and background
-   * solar system into a rich cinema dark veil while keeping the room gently visible
-   * and keeping every 3D planet & window fully interactive.
-   */
-  _buildSoftBlackVeil() {
-    const geo = new THREE.SphereGeometry(14, 32, 20);
-    this.veilMat = new THREE.MeshBasicMaterial({
-      color: 0x03050a,
-      transparent: true,
-      opacity: 0,
-      side: THREE.BackSide,
-      depthWrite: false,
-    });
-    this.veilMesh = new THREE.Mesh(geo, this.veilMat);
-    this.veilMesh.name = 'SoftBlackVeil';
-    this.veilMesh.position.y = 1.25;
-    this.veilMesh.renderOrder = -20;
-    this.veilMesh.visible = false;
-    this.group.add(this.veilMesh);
   }
 
   _buildStarfield() {
@@ -368,12 +336,8 @@ export class CosmicEnvironment {
     this.targetMasterFade = 1.0;
   }
 
-  /**
-   * Fades the solar system smoothly down into a calm, interactive soft-black veil
-   * (rather than disappearing completely) so stars whisper and every object stays interactive.
-   */
   fadeOut() {
-    this.targetMasterFade = 0.22;
+    this.targetMasterFade = 0.0;
   }
 
   toggleFade() {
@@ -387,25 +351,6 @@ export class CosmicEnvironment {
 
   isVisibleTarget() {
     return this.targetMasterFade > 0.5;
-  }
-
-  /**
-   * Automatically engages the soft-black cinema veil when inspecting a thrown/stuck planet.
-   */
-  setFocusDim(active) {
-    this.focusDimActive = !!active;
-  }
-
-  cycleSoftBlackMode() {
-    const order = ['auto', 'on', 'off'];
-    const next = order[(order.indexOf(this.softBlackMode) + 1) % order.length];
-    this.softBlackMode = next;
-    return this.softBlackMode;
-  }
-
-  setSoftBlackStrength(val) {
-    this.softBlackStrength = THREE.MathUtils.clamp(val, 0.2, 0.85);
-    return this.softBlackStrength;
   }
 
   setStarsMode(mode) {
@@ -432,8 +377,7 @@ export class CosmicEnvironment {
   }
 
   /**
-   * Computes smooth staggered fade curves + soft-black background dimming factor
-   * so thrown/selected planets shine brightly against the soft-black interactive veil.
+   * Computes smooth staggered choreographed fade curves (no dimming veil).
    */
   getChoreographedFades() {
     const t = this.masterFade;
@@ -442,15 +386,8 @@ export class CosmicEnvironment {
       return u * u * (3 - 2 * u);
     };
 
-    // Background dimming when focusing on a stuck/inspected planet in soft-black mode
-    const focusSoftDim = this.focusDimActive && this.softBlackMode !== 'off'
-      ? THREE.MathUtils.lerp(1.0, 0.28, this.currentSoftBlack / Math.max(0.01, this.softBlackStrength))
-      : 1.0;
-
     return {
       master: t,
-      softBlack: this.currentSoftBlack,
-      bgDimFactor: focusSoftDim,
       sun: smooth(0.0, 0.45, t),
       orbits: smooth(0.14, 0.65, t),
       planetsBase: smooth(0.18, 0.85, t),
@@ -459,40 +396,17 @@ export class CosmicEnvironment {
         return smooth(start, Math.min(1.0, start + 0.45), t);
       },
       asteroids: smooth(0.32, 0.9, t),
-      stars: smooth(0.12, 1.0, t),
+      stars: smooth(0.2, 1.0, t),
     };
   }
 
   update(dt, elapsed) {
-    // Smoothly approach master fade target
     const diff = this.targetMasterFade - this.masterFade;
     if (Math.abs(diff) > 0.0005) {
       this.masterFade += Math.sign(diff) * Math.min(Math.abs(diff), dt * this.fadeSpeed);
     } else {
       this.masterFade = this.targetMasterFade;
     }
-
-    // Compute desired interactive soft-black veil opacity
-    const isFadedToSoftBlack = this.targetMasterFade < 0.5;
-    if (this.softBlackMode === 'on' || isFadedToSoftBlack) {
-      this.targetSoftBlack = isFadedToSoftBlack
-        ? Math.max(0.68, this.softBlackStrength)
-        : this.softBlackStrength;
-    } else if (this.softBlackMode === 'auto' && this.focusDimActive) {
-      this.targetSoftBlack = this.softBlackStrength;
-    } else {
-      this.targetSoftBlack = 0.0;
-    }
-
-    this.currentSoftBlack = THREE.MathUtils.lerp(
-      this.currentSoftBlack,
-      this.targetSoftBlack,
-      Math.min(1, dt * 3.4)
-    );
-
-    // Apply soft-black immersion dome cleanly (transparent when 0, soft cinema dark veil when active)
-    this.veilMesh.visible = this.currentSoftBlack > 0.005;
-    this.veilMat.opacity = this.currentSoftBlack;
 
     this.starIntensity = THREE.MathUtils.lerp(
       this.starIntensity,
@@ -501,9 +415,7 @@ export class CosmicEnvironment {
     );
 
     const fades = this.getChoreographedFades();
-    // Keep soft twinkling stars alive even when dimmed to soft black so it feels alive & cosmic
-    const effectiveStars = Math.max(fades.stars, this.currentSoftBlack * 0.55) * this.starIntensity;
-
+    const effectiveStars = fades.stars * this.starIntensity;
     const milkyWayCap = this.isInXR ? 0.36 : 0.62;
 
     this.starMaterial.uniforms.uTime.value = elapsed;
@@ -512,11 +424,10 @@ export class CosmicEnvironment {
     this.dustMaterial.uniforms.uTime.value = elapsed;
     this.dustMaterial.uniforms.uOpacity.value = effectiveStars;
 
-    this.milkyWayMaterial.uniforms.uOpacity.value = effectiveStars * milkyWayCap * (1 - this.currentSoftBlack * 0.35);
+    this.milkyWayMaterial.uniforms.uOpacity.value = effectiveStars * milkyWayCap;
     this.milkyWayMesh.rotation.y = elapsed * 0.004;
     this.starField.rotation.y = elapsed * 0.0025;
 
-    // Update shooting stars
     for (const s of this.shootingStars) {
       if (!s.active) {
         s.timer -= dt;

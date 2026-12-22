@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 
-const DESKTOP_THROW_SPEED_THRESHOLD = 0.48; // m/s in world drag plane
+const DESKTOP_THROW_SPEED_THRESHOLD = 0.36; // Responsive flick-to-throw threshold on desktop
 
 /**
  * DesktopController — Smooth mouse & touch controls mirroring Quest 3 interactions:
- *  - Click planet / Sun        -> Poke planet to open the 3D NASA Observatory Window
- *  - Grab & drag planet/axis   -> Detach & move planet smoothly (NO grab rotation);
- *                                 flick/throw it away to open its NASA Info Window!
+ *  - Click planet              -> Select & ripple planet ONLY (does NOT open UI)
+ *  - Grab & flick/throw planet -> Planet sticks on the LEFT & opens curved NASA UI Panel on the RIGHT!
+ *  - Click 3D panel buttons    -> Raycast click CLOSE, RETURN, OVERVIEW, SCIENCE, SIZE +/-, PHOTO from any distance
  *  - Left-drag open space      -> Orbit camera around the Solar System
- *  - Shift+drag / Right-drag   -> Reposition the Solar System cleanly (NO rotation)
- *  - Mouse wheel / +/- keys    -> Smooth Zoom In / Zoom Out (mirrors middle-pinch zoom)
+ *  - Shift+drag / Right-drag   -> Move Solar System when UNLOCKED (auto-locks when released while playing)
+ *  - Mouse wheel / +/- keys    -> Smooth Zoom In / Zoom Out
  */
 export class DesktopController {
   constructor(domElement, camera, solarSystem, hologramPanel, audio, callbacks = {}) {
@@ -66,10 +66,13 @@ export class DesktopController {
 
   _raycastInteractive() {
     this.raycaster.setFromCamera(this.ndc, this.camera);
-    const panelBtns = this.hologramPanel.getInteractiveMeshes();
-    if (panelBtns.length) {
-      const pHits = this.raycaster.intersectObjects(panelBtns, false);
-      if (pHits.length) return pHits[0];
+    const panelTargets = this.hologramPanel.getRaycastTargets();
+    if (panelTargets.length) {
+      const pHits = this.raycaster.intersectObjects(panelTargets, false);
+      if (pHits.length) {
+        const btnHit = pHits.find((h) => h.object.userData?.kind === 'panelButton');
+        return btnHit || pHits[0];
+      }
     }
     const targets = this.solarSystem.getInteractiveMeshes();
     const hits = this.raycaster.intersectObjects(targets, false);
@@ -128,14 +131,19 @@ export class DesktopController {
 
     const hit = this._raycastInteractive();
 
-    // Check 3D Hologram Window button click first
+    // Check 3D Info Panel button click first (works from any distance!)
     if (hit && hit.object.userData?.kind === 'panelButton') {
       this.hologramPanel.triggerButton(hit.object.userData.buttonId);
       this.audio.playButtonClick();
       return;
     }
+    if (hit && hit.object.userData?.kind === 'panelBody') {
+      // Allow orbiting camera cleanly if dragging over glass, never grab planet behind it
+      if (e.button === 0) this.mode = 'orbit';
+      return;
+    }
 
-    // Grab any planet (from its axis poles OR directly on the planet) -> move smoothly, throw away to open info!
+    // Grab any planet (from its axis poles OR directly on the planet) -> throw away to open NASA UI!
     if (
       e.button === 0 &&
       !e.shiftKey &&

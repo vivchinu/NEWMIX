@@ -40,14 +40,16 @@ const HAND_THROW_SPEED_THRESHOLD = 0.50;
 const CONTROLLER_THROW_SPEED_THRESHOLD = 0.56;
 
 /**
- * HandTrackingManager — Meta Quest 3 WebXR Hand Tracking + Controller Fallback Engine.
+ * HandTrackingManager — Meta Quest 3 WebXR Hand Tracking + Far-Distance Hand Raycasting + Controller Fallback.
  *
- * Gestures:
- *  1. TWO-HAND MIDDLE PINCH (both hands: thumb + middle finger) -> Zoom In / Zoom Out ONLY with both hands!
- *  2. INDEX PINCH on Planet / Axis Pole -> Grab planet steadily (no rotation) & auto-lock solar system while playing;
- *                                          THROW IT AWAY so it sticks there & opens its curved NASA Info Window!
- *  3. FIST / OPEN-SPACE PINCH           -> Move Solar System when UNLOCKED (locks area when released while playing)
- *  4. EXTENDED INDEX FINGERTIP POKE     -> Select/poke planet, poke 3D Observatory Window buttons & MR Control Dock
+ * Interactions:
+ *  1. TWO-HAND MIDDLE PINCH (both hands: thumb + middle) -> Zoom In / Zoom Out ONLY with both hands
+ *  2. GRAB PLANET & THROW AWAY (thumb + index)           -> Steady grab (no rotation), auto-locks solar system while playing;
+ *                                                           THROWING IT sticks planet on the LEFT & opens Info Panel on the RIGHT!
+ *  3. FAR-DISTANCE HAND RAYCASTING (point + index pinch) -> Laser pointer + cursor reticle appears whenever pointing at the
+ *                                                           Info Panel or 3D Control Dock from up to 8m away; pinch to click/close!
+ *  4. EXTENDED INDEX FINGERTIP POKE                      -> Selects planet (for pause sizing) & ripples ONLY — does NOT open UI!
+ *  5. FIST / OPEN-SPACE PINCH                            -> Moves Solar System when UNLOCKED (locks area on release while playing)
  */
 export class HandTrackingManager {
   constructor(renderer, scene, camera, solarSystem, hologramPanel, spatialDock, audio, callbacks = {}) {
@@ -63,9 +65,10 @@ export class HandTrackingManager {
     this.hands = [];
     this.controllers = [];
     this.raycaster = new THREE.Raycaster();
+    this.raycaster.far = 8.0; // Comfortable far-distance raycasting across any room!
     this.tempMatrix = new THREE.Matrix4();
 
-    // Two-hand middle-pinch zoom ONLY (one-hand middle-pinch zoom removed)
+    // Strictly two-hand middle-pinch zoom
     this.twoHandZoom = {
       active: false,
       initialDist: 0.25,
@@ -82,13 +85,15 @@ export class HandTrackingManager {
     this._buildZoomVisuals();
 
     for (let i = 0; i < 2; i++) {
-      this._initHand(i);
       this._initController(i);
+      this._initHand(i);
     }
 
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
     this._vC = new THREE.Vector3();
+    this._rayOrigin = new THREE.Vector3();
+    this._rayDir = new THREE.Vector3();
     this._camPos = new THREE.Vector3();
   }
 
@@ -165,7 +170,7 @@ export class HandTrackingManager {
     visGroup.visible = false;
     this.scene.add(visGroup);
 
-    // Index fingertip glowing poke ring
+    // Index fingertip halo
     const indexTipRing = new THREE.Mesh(
       new THREE.RingGeometry(0.006, 0.0115, 24),
       new THREE.MeshBasicMaterial({
@@ -179,7 +184,7 @@ export class HandTrackingManager {
     );
     visGroup.add(indexTipRing);
 
-    // Middle-pinch glowing ring (lights up softly when ready, bright gold when BOTH hands pinch to zoom!)
+    // Middle-pinch glowing ring
     const middlePinchRing = new THREE.Mesh(
       new THREE.RingGeometry(0.010, 0.0155, 28),
       new THREE.MeshBasicMaterial({
@@ -219,6 +224,49 @@ export class HandTrackingManager {
     jointInstanced.frustumCulled = false;
     visGroup.add(jointInstanced);
 
+    // FAR-DISTANCE HAND POINTER RAY + GLOWING SURFACE CURSOR RETICLE
+    const rayGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3(0, 0, -1),
+    ]);
+    const handRayMat = new THREE.LineBasicMaterial({
+      color: 0x7cc6ff,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const handRayLine = new THREE.Line(rayGeo, handRayMat);
+    handRayLine.frustumCulled = false;
+    handRayLine.visible = false;
+    handRayLine.renderOrder = 35;
+    this.scene.add(handRayLine);
+
+    const handCursorGroup = new THREE.Group();
+    handCursorGroup.visible = false;
+    handCursorGroup.renderOrder = 36;
+    const cursorRingMat = new THREE.MeshBasicMaterial({
+      color: 0x8cd2ff,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const cursorRing = new THREE.Mesh(new THREE.RingGeometry(0.007, 0.013, 28), cursorRingMat);
+    cursorRing.renderOrder = 36;
+    const cursorCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const cursorCore = new THREE.Mesh(new THREE.CircleGeometry(0.0045, 20), cursorCoreMat);
+    cursorCore.renderOrder = 37;
+    handCursorGroup.add(cursorRing, cursorCore);
+    this.scene.add(handCursorGroup);
+
     const state = {
       index,
       xrHand,
@@ -232,8 +280,20 @@ export class HandTrackingManager {
       jointInstanced,
       jointMat,
       boneMat,
+      // Hand Raycast UI pointer visuals & state
+      handRayLine,
+      handRayMat,
+      handCursorGroup,
+      cursorRingMat,
+      smoothedRayDir: new THREE.Vector3(0, 0, -1),
+      rayOverUI: false,
+      rayHitButton: null, // { kind: 'panelButton'|'dockButton', buttonId }
+      consumedPinchForUI: false,
+      lastRayClickTime: 0,
+      // Gesture states
       isMiddlePinching: false,
       isIndexPinching: false,
+      wasIndexPinching: false,
       isFistGrabbing: false,
       middlePinchStrength: 0,
       indexPinchStrength: 0,
@@ -263,6 +323,8 @@ export class HandTrackingManager {
       state.connected = false;
       state.tracked = false;
       state.visGroup.visible = false;
+      state.handRayLine.visible = false;
+      state.handCursorGroup.visible = false;
       this._releaseHandGrabs(state, false);
     });
 
@@ -275,12 +337,12 @@ export class HandTrackingManager {
 
     const rayGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, 0, -2.5),
+      new THREE.Vector3(0, 0, -4.0),
     ]);
     const rayMat = new THREE.LineBasicMaterial({
       color: 0x8cc9ff,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.52,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -319,9 +381,17 @@ export class HandTrackingManager {
       ctrlState.throwSamples = [];
     });
 
+    // Handles BOTH Quest Touch Plus controller triggers AND Meta Quest native hand pinch selectstart!
     controller.addEventListener('selectstart', () => {
-      if (!ctrlState.isGamepadController) return;
-      this._onControllerTrigger(ctrlState);
+      if (ctrlState.isGamepadController) {
+        this._onControllerTrigger(ctrlState);
+      } else {
+        // Bare-hand Meta native selectstart: if hand ray is pointing at any UI button, fire it cleanly!
+        const h = this.hands[index];
+        if (h && h.tracked && h.rayHitButton) {
+          this._fireRayUIButton(h);
+        }
+      }
     });
 
     controller.addEventListener('squeezestart', () => {
@@ -335,6 +405,160 @@ export class HandTrackingManager {
     });
 
     this.controllers.push(ctrlState);
+  }
+
+  _fireRayUIButton(h) {
+    const now = performance.now();
+    if (!h.rayHitButton || now - h.lastRayClickTime < 360) return false;
+    h.lastRayClickTime = now;
+    h.consumedPinchForUI = true;
+
+    const { kind, buttonId } = h.rayHitButton;
+    if (kind === 'panelButton') {
+      this.hologramPanel.triggerButton(buttonId);
+      this.audio.playButtonClick();
+      return true;
+    }
+    if (kind === 'dockButton') {
+      this.spatialDock.triggerButton(buttonId);
+      this.audio.playButtonClick();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Resolves a rock-solid far-distance pointer ray for a tracked Quest 3 bare hand:
+   *  - Primary: Meta Quest's stabilized targetRaySpace via renderer.xr.getController(index)
+   *  - Fallback: Smoothed skeleton aim ray (wrist/knuckle -> index-finger-tip)
+   */
+  _computeHandPointerRay(h, outOrigin, outDir) {
+    const ctrl = this.controllers[h.index]?.controller;
+    if (ctrl) {
+      ctrl.updateMatrixWorld(true);
+      outOrigin.setFromMatrixPosition(ctrl.matrixWorld);
+      if (outOrigin.lengthSq() > 0.0001) {
+        this.tempMatrix.identity().extractRotation(ctrl.matrixWorld);
+        outDir.set(0, 0, -1).applyMatrix4(this.tempMatrix).normalize();
+        return true;
+      }
+    }
+
+    // Skeleton fallback ray from index metacarpal/wrist through index tip
+    const joints = h.xrHand.joints;
+    const base = joints?.['index-finger-metacarpal']?.visible
+      ? joints['index-finger-metacarpal']
+      : joints?.['wrist'];
+    if (!base || !base.visible) return false;
+
+    base.getWorldPosition(this._vA);
+    outOrigin.copy(h.indexPinchPoint);
+    this._vB.subVectors(h.indexTip, this._vA);
+    if (this._vB.lengthSq() < 0.00001) return false;
+    this._vB.normalize();
+    h.smoothedRayDir.lerp(this._vB, 0.35).normalize();
+    outDir.copy(h.smoothedRayDir);
+    return true;
+  }
+
+  /**
+   * Raycasts each tracked hand against the 3D Info Panel and 3D Control Dock from up to 8m away.
+   * Displays a crisp laser pointer + surface cursor reticle and lets users pinch-to-click
+   * CLOSE, RETURN, SCIENCE, OVERVIEW, SIZE +, SIZE -, PHOTO, LOCK, PAUSE, etc. from far away!
+   */
+  _processHandRaycasting() {
+    const uiTargets = [
+      ...this.hologramPanel.getRaycastTargets(),
+      ...this.spatialDock.getRaycastTargets(),
+    ];
+
+    this.camera.getWorldPosition(this._camPos);
+
+    for (const h of this.hands) {
+      h.rayOverUI = false;
+      h.rayHitButton = null;
+
+      // Don't display UI pointer ray while actively holding a planet, moving system, or zooming
+      if (
+        !h.tracked ||
+        !uiTargets.length ||
+        h.grabMode !== 'none' ||
+        h.isMiddlePinching ||
+        this.twoHandZoom.active
+      ) {
+        h.handRayLine.visible = false;
+        h.handCursorGroup.visible = false;
+        continue;
+      }
+
+      if (!this._computeHandPointerRay(h, this._rayOrigin, this._rayDir)) {
+        h.handRayLine.visible = false;
+        h.handCursorGroup.visible = false;
+        continue;
+      }
+
+      this.raycaster.ray.origin.copy(this._rayOrigin);
+      this.raycaster.ray.direction.copy(this._rayDir);
+
+      const hits = this.raycaster.intersectObjects(uiTargets, false);
+      if (!hits.length) {
+        h.handRayLine.visible = false;
+        h.handCursorGroup.visible = false;
+        continue;
+      }
+
+      // Prefer a button hit if ray intersects both a button plane and the backing glass at similar depth
+      const btnHit = hits.find(
+        (hit) =>
+          hit.object.userData?.kind === 'panelButton' ||
+          hit.object.userData?.kind === 'dockButton'
+      );
+      const primaryHit = btnHit || hits[0];
+      const hitPos = primaryHit.point;
+
+      h.rayOverUI = true;
+
+      // Update laser beam from hand origin straight to surface hit point
+      const posAttr = h.handRayLine.geometry.attributes.position;
+      posAttr.setXYZ(0, this._rayOrigin.x, this._rayOrigin.y, this._rayOrigin.z);
+      posAttr.setXYZ(1, hitPos.x, hitPos.y, hitPos.z);
+      posAttr.needsUpdate = true;
+      h.handRayLine.visible = true;
+
+      // Position glowing cursor reticle slightly proud of the UI glass toward the viewer
+      this._vC.subVectors(this._camPos, hitPos).normalize();
+      h.handCursorGroup.position.copy(hitPos).addScaledVector(this._vC, 0.005);
+      h.handCursorGroup.lookAt(this._camPos);
+      h.handCursorGroup.visible = true;
+
+      if (btnHit) {
+        const { kind, buttonId } = btnHit.object.userData;
+        h.rayHitButton = { kind, buttonId };
+        if (kind === 'panelButton') {
+          this.hologramPanel.setButtonHover(buttonId);
+        } else if (kind === 'dockButton') {
+          this.spatialDock.setButtonHover(buttonId);
+        }
+
+        // Turn laser & cursor bright solar gold when hovering a clickable button!
+        h.handRayMat.color.setHex(0xffda8e);
+        h.cursorRingMat.color.setHex(0xffda8e);
+        h.handCursorGroup.scale.setScalar(1.35);
+
+        // Rising edge of thumb+index pinch clicks the button cleanly from ANY distance!
+        if (h.isIndexPinching && !h.wasIndexPinching) {
+          this._fireRayUIButton(h);
+        }
+      } else {
+        h.handRayMat.color.setHex(0x7cc6ff);
+        h.cursorRingMat.color.setHex(0x8cd2ff);
+        h.handCursorGroup.scale.setScalar(1.0);
+        // If user pinches on the panel glass, consume pinch so it never grabs planets behind the panel
+        if (h.isIndexPinching && !h.wasIndexPinching) {
+          h.consumedPinchForUI = true;
+        }
+      }
+    }
   }
 
   _recordThrowSample(samples, worldPos) {
@@ -384,7 +608,7 @@ export class HandTrackingManager {
     const landingWorldPos = this.solarSystem.throwPlanet(bodyId, worldVelocity, this.camera);
     this.audio.playThrowReveal(rec.index);
     this.callbacks.onPlanetThrown?.(rec, landingWorldPos);
-    this._setStatus(`${rec.data.name.toUpperCase()} PINNED IN SPACE · NASA OBSERVATORY OPEN`);
+    this._setStatus(`${rec.data.name.toUpperCase()} PINNED ON LEFT · POINT AT PANEL & PINCH TO CLOSE`);
   }
 
   _notifyAreaLocked() {
@@ -392,7 +616,7 @@ export class HandTrackingManager {
     if (now - this.lastLockHintAt < 900) return;
     this.lastLockHintAt = now;
     this.solarSystem.pulseLockedFeedback();
-    this._setStatus('SOLAR SYSTEM AREA LOCKED · POKE UNLOCK TO MOVE');
+    this._setStatus('SOLAR SYSTEM AREA LOCKED · POINT AT UNLOCK TO MOVE');
   }
 
   _getControllerHits(ctrlState) {
@@ -401,8 +625,8 @@ export class HandTrackingManager {
     this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(this.tempMatrix);
 
     const targets = [
-      ...this.hologramPanel.getInteractiveMeshes(),
-      ...this.spatialDock.getInteractiveMeshes(),
+      ...this.hologramPanel.getRaycastTargets(),
+      ...this.spatialDock.getRaycastTargets(),
       ...this.solarSystem.getInteractiveMeshes(),
     ];
     return this.raycaster.intersectObjects(targets, false);
@@ -411,7 +635,10 @@ export class HandTrackingManager {
   _onControllerTrigger(ctrlState) {
     const hits = this._getControllerHits(ctrlState);
     if (!hits.length) return;
-    const hitObj = hits[0].object;
+    const btnHit = hits.find(
+      (h) => h.object.userData?.kind === 'panelButton' || h.object.userData?.kind === 'dockButton'
+    );
+    const hitObj = (btnHit || hits[0]).object;
     const { kind, buttonId, bodyId } = hitObj.userData || {};
 
     if (kind === 'panelButton') {
@@ -421,7 +648,8 @@ export class HandTrackingManager {
       this.spatialDock.triggerButton(buttonId);
       this.audio.playButtonClick();
     } else if (kind === 'planet' || kind === 'axis') {
-      this._triggerPlanetPoke(bodyId);
+      // Poke/click planet selects & ripples ONLY — does NOT open Info UI (only throwing opens UI!)
+      this._triggerPlanetPokeSelectOnly(bodyId);
     }
   }
 
@@ -443,7 +671,7 @@ export class HandTrackingManager {
         this.callbacks.onAutoLockArea?.();
       }
       this.audio.playGrab(true);
-      this._setStatus(`HOLDING ${id.toUpperCase()} — THROW IT AWAY TO STICK & SHOW INFO`);
+      this._setStatus(`HOLDING ${id.toUpperCase()} — THROW IT AWAY TO OPEN NASA UI`);
     } else {
       if (this.solarSystem.areaLocked) {
         this._notifyAreaLocked();
@@ -478,13 +706,22 @@ export class HandTrackingManager {
     ctrlState.throwSamples = [];
   }
 
-  _triggerPlanetPoke(bodyId) {
+  /**
+   * Poking a planet ripples and selects it (great for pause resizing) WITHOUT opening the Info Panel!
+   * Only throwing a planet opens the Info Panel.
+   */
+  _triggerPlanetPokeSelectOnly(bodyId) {
     const rec = this.solarSystem.getBodyById(bodyId);
     if (!rec) return;
     this.solarSystem.selectBody(bodyId);
     this.solarSystem.triggerPokeEffect(bodyId);
     this.audio.playPoke(rec.index);
-    this.callbacks.onPlanetPoked?.(rec);
+    this.callbacks.onPlanetSelectedOnly?.(rec);
+    this._setStatus(
+      this.solarSystem.orbitsPaused
+        ? `SELECTED ${rec.data.name.toUpperCase()} · USE SIZE + / − OR THROW TO OPEN UI`
+        : `${rec.data.name.toUpperCase()} · GRAB & THROW IT TO OPEN NASA INFO UI`
+    );
   }
 
   _setStatus(text) {
@@ -509,6 +746,8 @@ export class HandTrackingManager {
     h.throwSamples = [];
     h.isMiddlePinching = false;
     h.isIndexPinching = false;
+    h.wasIndexPinching = false;
+    h.consumedPinchForUI = false;
     h.isFistGrabbing = false;
     this._refreshSystemGrabFlag();
   }
@@ -536,6 +775,8 @@ export class HandTrackingManager {
     if (!hasCoreJoints) {
       h.tracked = false;
       h.visGroup.visible = false;
+      h.handRayLine.visible = false;
+      h.handCursorGroup.visible = false;
       h.lostTime += dt;
       if (h.lostTime > 0.35 && h.grabMode !== 'none') {
         this._releaseHandGrabs(h, true);
@@ -546,6 +787,8 @@ export class HandTrackingManager {
     h.tracked = true;
     h.lostTime = 0;
     h.visGroup.visible = true;
+
+    h.wasIndexPinching = h.isIndexPinching;
 
     thumbTip.getWorldPosition(h.thumbTip);
     indexTip.getWorldPosition(h.indexTip);
@@ -561,7 +804,7 @@ export class HandTrackingManager {
     h.indexPinchStrength = THREE.MathUtils.clamp(1 - (dIndex - 0.02) / 0.055, 0, 1);
     h.middlePinchStrength = THREE.MathUtils.clamp(1 - (dMiddle - 0.02) / 0.055, 0, 1);
 
-    // 1. MIDDLE PINCH detection (Thumb + Middle Finger — ONLY triggers zoom when BOTH hands pinch!)
+    // 1. MIDDLE PINCH detection (zooms ONLY when BOTH hands pinch)
     const middleEngage = dMiddle < 0.029 && dMiddle <= dIndex + 0.008;
     const middleRelease = dMiddle > 0.044;
     if (!h.isMiddlePinching && middleEngage && h.grabMode === 'none') {
@@ -570,16 +813,17 @@ export class HandTrackingManager {
       h.isMiddlePinching = false;
     }
 
-    // 2. INDEX PINCH detection (Thumb + Index Finger — Grab Planet or Unlocked Solar System)
-    const indexEngage = dIndex < 0.026 && !h.isMiddlePinching && dIndex < dMiddle + 0.003;
-    const indexRelease = dIndex > 0.039;
+    // 2. INDEX PINCH detection (Click UI via raycast, or Grab Planet / Unlocked System)
+    const indexEngage = dIndex < 0.027 && !h.isMiddlePinching && dIndex < dMiddle + 0.004;
+    const indexRelease = dIndex > 0.040;
     if (!h.isIndexPinching && indexEngage) {
       h.isIndexPinching = true;
     } else if (h.isIndexPinching && indexRelease) {
       h.isIndexPinching = false;
+      h.consumedPinchForUI = false;
     }
 
-    // 3. FIST / PALM GRAB detection (Move Solar System when unlocked)
+    // 3. FIST / PALM GRAB detection
     const ringTip = joints?.['ring-finger-tip'];
     const pinkyTip = joints?.['pinky-finger-tip'];
     const palmRef = joints?.['middle-finger-metacarpal'] || wrist;
@@ -612,7 +856,6 @@ export class HandTrackingManager {
       h.grabMode === 'planet' ? 0xffe0a0 : h.isIndexPinching ? 0x6ce3ff : 0x8cd2ff
     );
 
-    // Middle-pinch ring glows subtly while waiting for second hand, bright gold during two-hand zoom!
     h.middlePinchRing.position.copy(h.middlePinchPoint);
     h.middlePinchRing.lookAt(this._camPos);
     const showMid = h.isMiddlePinching || h.middlePinchStrength > 0.45;
@@ -664,7 +907,11 @@ export class HandTrackingManager {
     if (!isInXR) {
       this.zoomBeam.visible = false;
       this.scaleSprite.visible = false;
-      for (const h of this.hands) h.visGroup.visible = false;
+      for (const h of this.hands) {
+        h.visGroup.visible = false;
+        h.handRayLine.visible = false;
+        h.handCursorGroup.visible = false;
+      }
       return;
     }
 
@@ -672,18 +919,22 @@ export class HandTrackingManager {
       this._sampleHand(h, dt);
     }
 
-    // Two-hand middle-pinch zoom ONLY (no one-hand zoom!)
+    // 1. Two-hand middle-pinch zoom ONLY
     this._processTwoHandMiddlePinchZoom();
+
+    // 2. Far-distance Hand Raycasting against 3D Info Panel & 3D Control Dock (runs BEFORE grabs!)
+    this._processHandRaycasting();
+
+    // 3. Planet & Solar System Grabs (skipped cleanly if pinch was consumed by raycast UI!)
     this._processGrabs();
+
+    // 4. Close-range direct fingertip pokes (buttons + planet select-only ripple)
     this._processPokes();
+
+    // 5. Quest Touch Plus controller support
     this._processControllers(dt);
   }
 
-  /**
-   * Two-Hand Middle-Finger Pinch Zoom ONLY:
-   * Pinch thumb + middle finger on BOTH hands and spread apart to zoom in,
-   * or bring both hands closer together to zoom out. Single-hand middle pinch never zooms.
-   */
   _processTwoHandMiddlePinchZoom() {
     const [h0, h1] = this.hands;
     const bothMiddle = h0.tracked && h1.tracked && h0.isMiddlePinching && h1.isMiddlePinching;
@@ -714,7 +965,6 @@ export class HandTrackingManager {
       return;
     }
 
-    // Single-hand middle pinch does NOT zoom — gently prompt to pinch both hands
     if ((h0.tracked && h0.isMiddlePinching) || (h1.tracked && h1.isMiddlePinching)) {
       this._setStatus('PINCH MIDDLE FINGER ON BOTH HANDS TO ZOOM IN / OUT');
     }
@@ -730,6 +980,11 @@ export class HandTrackingManager {
     for (const h of this.hands) {
       if (!h.tracked || h.isMiddlePinching) continue;
 
+      // If this hand is currently aiming at the UI panel/dock or just pinched a UI button, do NOT start grabs!
+      if (h.grabMode === 'none' && (h.consumedPinchForUI || h.rayOverUI)) {
+        continue;
+      }
+
       const nearAxis = this.solarSystem.findNearestAxisHandle(
         h.indexPinchPoint,
         0.135 * Math.max(0.8, Math.min(1.6, this.solarSystem.currentScale))
@@ -738,7 +993,7 @@ export class HandTrackingManager {
         nearAxis.record.axisHoverLevel = 1.0;
       }
 
-      const wantsPinchGrab = h.isIndexPinching;
+      const wantsPinchGrab = h.isIndexPinching && !h.consumedPinchForUI;
       const wantsFistGrab = h.isFistGrabbing;
 
       // START GRAB
@@ -767,17 +1022,16 @@ export class HandTrackingManager {
 
             this.solarSystem.selectBody(chosen.id);
             this.solarSystem.grabPlanet(chosen.id);
-            // Lock the Solar System area automatically when grabbing while orbits are playing!
             if (!this.solarSystem.orbitsPaused) {
               this.callbacks.onAutoLockArea?.();
             }
             this.audio.playGrab(true);
-            this._setStatus(`HOLDING ${chosen.data.name.toUpperCase()} — THROW IT AWAY TO STICK & OPEN INFO`);
+            this._setStatus(`HOLDING ${chosen.data.name.toUpperCase()} — THROW IT AWAY TO OPEN NASA UI`);
             continue;
           }
         }
 
-        // Priority 2: Grab & reposition the Solar System (only if area is UNLOCKED!)
+        // Priority 2: Grab & reposition the Solar System (ONLY if area is UNLOCKED!)
         const distToSystem = h.wristPos.distanceTo(this.solarSystem.root.position);
         const sysReach = Math.max(1.85, 1.55 * this.solarSystem.currentScale);
         if (distToSystem < sysReach) {
@@ -804,18 +1058,17 @@ export class HandTrackingManager {
         h.throwSamples = [];
 
         if (speed >= HAND_THROW_SPEED_THRESHOLD) {
-          // Throw planet -> STICKS over there & opens NASA Info Window + soft-black veil!
+          // Throw planet -> STICKS on left & opens Info Panel dynamically on right!
           this._triggerPlanetThrowStick(planetId, vel);
         } else {
           this.solarSystem.releasePlanet(planetId);
           this.audio.playRelease();
-          this._setStatus('PLANET RETURNING TO ORBIT · THROW TO STICK & SHOW NASA INFO');
+          this._setStatus('PLANET RETURNING TO ORBIT · THROW A PLANET TO OPEN NASA UI');
         }
       } else if (h.grabMode === 'system' && !wantsPinchGrab && !wantsFistGrab) {
         h.grabMode = 'none';
         this._refreshSystemGrabFlag();
         this.audio.playRelease();
-        // Automatically lock the solar system area once placed while playing!
         if (!this.solarSystem.orbitsPaused) {
           this.callbacks.onAutoLockArea?.();
         }
@@ -881,6 +1134,7 @@ export class HandTrackingManager {
 
       const tip = h.indexTip;
 
+      // 1. Direct close-range poke on Info Panel buttons
       const panelBtn = this.hologramPanel.checkFingertipPoke(tip);
       if (panelBtn) {
         this.hologramPanel.setButtonHover(panelBtn);
@@ -894,6 +1148,7 @@ export class HandTrackingManager {
         continue;
       }
 
+      // 2. Direct close-range poke on Floating MR Control Dock buttons
       const dockBtn = this.spatialDock.checkFingertipPoke(tip);
       if (dockBtn) {
         this.spatialDock.setButtonHover(dockBtn);
@@ -907,6 +1162,7 @@ export class HandTrackingManager {
         continue;
       }
 
+      // 3. Direct fingertip poke on any Planet -> SELECT & RIPPLE ONLY (NEVER opens Info UI!)
       const bodyTouch = this.solarSystem.findNearestBodyTouch(tip, 0.036);
       if (bodyTouch) {
         bodyTouch.record.hoverLevel = 1.0;
@@ -914,11 +1170,7 @@ export class HandTrackingManager {
         if (now - h.lastPokeTime > 650 && h.lastPokedKey !== key) {
           h.lastPokeTime = now;
           h.lastPokedKey = key;
-          this._triggerPlanetPoke(bodyTouch.record.id);
-        } else if (now - h.lastPokeTime > 1200) {
-          h.lastPokeTime = now;
-          h.lastPokedKey = key;
-          this._triggerPlanetPoke(bodyTouch.record.id);
+          this._triggerPlanetPokeSelectOnly(bodyTouch.record.id);
         }
         continue;
       }
@@ -935,7 +1187,10 @@ export class HandTrackingManager {
 
       const hits = this._getControllerHits(c);
       if (hits.length) {
-        const u = hits[0].object.userData;
+        const btnHit = hits.find(
+          (h) => h.object.userData?.kind === 'panelButton' || h.object.userData?.kind === 'dockButton'
+        );
+        const u = (btnHit || hits[0]).object.userData;
         if (u?.kind === 'panelButton') this.hologramPanel.setButtonHover(u.buttonId);
         else if (u?.kind === 'dockButton') this.spatialDock.setButtonHover(u.buttonId);
         else if (u?.kind === 'axis') {

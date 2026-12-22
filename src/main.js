@@ -75,12 +75,10 @@ class MixedRealitySolarApp {
         this._adjustPlanetSizeById(bodyId, delta);
       },
       onClose: (closedId) => {
-        // Return any stuck thrown planet smoothly to orbit & lift soft-black focus dim
         this.solarSystem.returnStuckPlanet(closedId);
         this.solarSystem.setFocusedBody(null);
-        this.cosmos.setFocusDim(false);
         this._highlightPlanetPill(this.solarSystem.orbitsPaused ? this.solarSystem.selectedBodyId : null);
-        this.showToast('PLANET RETURNED TO ORBIT');
+        this.showToast('PANEL CLOSED · PLANET RETURNED TO ORBIT');
       },
     });
     this.hologramPanel.preloadPhotos(this.solarSystem.bodies);
@@ -101,13 +99,15 @@ class MixedRealitySolarApp {
         onHandStatus: (active) => {
           if (active) {
             this.spatialDock.setStatusText(
-              'HANDS ACTIVE · 2-HAND MID PINCH: ZOOM · THROW PLANET: STICK & NASA INFO'
+              'HANDS ACTIVE · THROW PLANET: OPEN UI · POINT & PINCH: CLICK / CLOSE UI'
             );
           }
         },
-        onPlanetPoked: (rec) => {
-          this._openOrTogglePlanetPanel(rec, true);
+        // Poking a planet selects & ripples ONLY — NEVER opens the Info UI!
+        onPlanetSelectedOnly: (rec) => {
+          this._onPlanetSelectedOnly(rec);
         },
+        // ONLY throwing a planet opens the side-by-side Info UI Panel!
         onPlanetThrown: (rec, landingWorldPos) => {
           this._onPlanetStuckReveal(rec, landingWorldPos);
         },
@@ -127,10 +127,11 @@ class MixedRealitySolarApp {
       this.hologramPanel,
       this.audio,
       {
-        onPokePlanet: (bodyId) => this.pokePlanetById(bodyId, true),
+        // Clicking / poking a planet selects & ripples ONLY — does NOT open the Info UI!
+        onPokePlanet: (bodyId) => this.selectPlanetOnlyById(bodyId),
+        // Throwing (flicking) a planet sticks it on the LEFT & opens the Info UI on the RIGHT!
         onThrowPlanet: (bodyId, velocity) => this.throwPlanetById(bodyId, velocity),
         onAutoLockArea: () => this._autoLockArea(),
-        onBackgroundClick: () => this._handleInteractiveSoftBlackTap(),
         onScaleChange: (scale) => this._updateScaleHUD(scale),
         onStatus: (msg) => this.showToast(msg),
       }
@@ -142,7 +143,6 @@ class MixedRealitySolarApp {
       btnEnterMR: document.getElementById('btn-enter-mr'),
       btnLock: document.getElementById('btn-lock'),
       btnPause: document.getElementById('btn-pause'),
-      btnDim: document.getElementById('btn-dim'),
       btnFade: document.getElementById('btn-fade'),
       btnStars: document.getElementById('btn-stars'),
       btnRoom: document.getElementById('btn-room'),
@@ -166,7 +166,7 @@ class MixedRealitySolarApp {
       btnModalRoom: document.getElementById('btn-modal-room'),
     };
 
-    // Populate quick-select planet pills
+    // Populate planet selector pills (clicking selects planet ONLY; Throw button simulates throw on desktop!)
     this.planetPills = new Map();
     for (const body of CELESTIAL_BODIES) {
       const btn = document.createElement('button');
@@ -176,18 +176,31 @@ class MixedRealitySolarApp {
       btn.innerHTML = `<span class="planet-swatch" style="background:${body.accentHex}"></span>${body.name}`;
       btn.addEventListener('click', () => {
         this.audio.unlock();
-        if (this.solarSystem.orbitsPaused) {
-          // When paused, clicking any planet selects it immediately for individual resizing AND opens/updates info!
-          this.solarSystem.selectBody(body.id);
-          this._syncPlanetSizeBar();
-          this.pokePlanetById(body.id, false);
-        } else {
-          this.pokePlanetById(body.id, true);
-        }
+        this.selectPlanetOnlyById(body.id);
       });
       this.ui.planetDock.appendChild(btn);
       this.planetPills.set(body.id, btn);
     }
+
+    // Desktop quick "Throw Selected" button for testing throw-to-open even without a mouse flick
+    this.btnThrowSelected = document.createElement('button');
+    this.btnThrowSelected.id = 'btn-throw-selected';
+    this.btnThrowSelected.type = 'button';
+    this.btnThrowSelected.className = 'planet-pill is-selected';
+    this.btnThrowSelected.title = 'Throw the selected planet to stick on the left and open its NASA Info Panel';
+    this.btnThrowSelected.textContent = 'Throw →';
+    this.btnThrowSelected.addEventListener('click', () => {
+      this.audio.unlock();
+      const targetId =
+        this.solarSystem.selectedBodyId && this.solarSystem.selectedBodyId !== 'sun'
+          ? this.solarSystem.selectedBodyId
+          : 'saturn';
+      const camDir = new THREE.Vector3();
+      this.camera.getWorldDirection(camDir);
+      const throwVel = camDir.multiplyScalar(1.25);
+      this.throwPlanetById(targetId, throwVel);
+    });
+    this.ui.planetDock.appendChild(this.btnThrowSelected);
 
     this.ui.btnEnterMR.addEventListener('click', () => {
       this.audio.unlock();
@@ -202,7 +215,6 @@ class MixedRealitySolarApp {
 
     this.ui.btnLock.addEventListener('click', () => this._handleControlAction('lock'));
     this.ui.btnPause.addEventListener('click', () => this._handleControlAction('pause'));
-    this.ui.btnDim.addEventListener('click', () => this._handleControlAction('soft_black'));
     this.ui.btnFade.addEventListener('click', () => this._handleControlAction('fade'));
     this.ui.btnStars.addEventListener('click', () => this._handleControlAction('stars'));
     this.ui.btnAudio.addEventListener('click', () => this._handleControlAction('audio'));
@@ -253,7 +265,6 @@ class MixedRealitySolarApp {
       if (e.target === this.ui.xrModal) this.ui.xrModal.classList.remove('open');
     });
 
-    // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.key === 'f' || e.key === 'F') this._handleControlAction('fade');
       else if (e.key === 'l' || e.key === 'L') this._handleControlAction('lock');
@@ -279,8 +290,7 @@ class MixedRealitySolarApp {
         this.hologramPanel.hide();
         this.solarSystem.returnStuckPlanet(curId);
         this.solarSystem.setFocusedBody(null);
-        this.cosmos.setFocusDim(false);
-        this._highlightPlanetPill(null);
+        this._highlightPlanetPill(this.solarSystem.orbitsPaused ? this.solarSystem.selectedBodyId : null);
       }
     });
   }
@@ -358,28 +368,6 @@ class MixedRealitySolarApp {
     );
   }
 
-  /**
-   * Clicking empty background during soft-black state keeps the dimmed experience interactive:
-   *  - If faded to soft black -> wakes & fades back in smoothly
-   *  - If inspecting a stuck planet -> returns planet & lifts soft-black veil
-   */
-  _handleInteractiveSoftBlackTap() {
-    if (!this.cosmos.isVisibleTarget()) {
-      this._handleControlAction('fade');
-      return;
-    }
-    if (this.hologramPanel.isOpen) {
-      const id = this.hologramPanel.activeRecord?.id || null;
-      this.hologramPanel.hide();
-      this.solarSystem.returnStuckPlanet(id);
-      this.solarSystem.setFocusedBody(null);
-      this.cosmos.setFocusDim(false);
-      this._highlightPlanetPill(this.solarSystem.orbitsPaused ? this.solarSystem.selectedBodyId : null);
-      this.audio.playRelease();
-      this.showToast('SOFT-BLACK VEIL LIFTED · PLANET RETURNED TO ORBIT');
-    }
-  }
-
   _handleControlAction(actionId) {
     this.audio.unlock();
 
@@ -395,24 +383,6 @@ class MixedRealitySolarApp {
       return;
     }
 
-    if (actionId === 'soft_black') {
-      const mode = this.cosmos.cycleSoftBlackMode();
-      this.audio.playButtonClick();
-      const labels = { auto: 'Dim: Auto', on: 'Soft Black', off: 'Dim: Off' };
-      const dockLabels = { auto: 'DIM: AUTO', on: 'SOFT BLK', off: 'CLEAR' };
-      this.ui.btnDim.textContent = labels[mode];
-      this.ui.btnDim.classList.toggle('is-active', mode !== 'off');
-      this.spatialDock.setButtonState('soft_black', dockLabels[mode], mode !== 'off');
-      this.showToast(
-        mode === 'on'
-          ? 'SOFT-BLACK INTERACTIVE VEIL ON'
-          : mode === 'auto'
-          ? 'SOFT-BLACK VEIL: AUTO ON PLANET INSPECT'
-          : 'SOFT-BLACK VEIL OFF'
-      );
-      return;
-    }
-
     if (actionId === 'fade') {
       const fadingIn = this.cosmos.toggleFade();
       this.audio.playFade(fadingIn);
@@ -420,11 +390,7 @@ class MixedRealitySolarApp {
       this.ui.btnFade.textContent = label;
       this.ui.btnFade.classList.toggle('is-active', !fadingIn);
       this.spatialDock.setButtonState('fade', label.toUpperCase(), !fadingIn);
-      this.showToast(
-        fadingIn
-          ? 'COSMIC FADE-IN — FULL SOLAR SYSTEM RESTORED'
-          : 'FADED TO SOFT BLACK — TAP ANYWHERE OR FADE IN TO RESTORE'
-      );
+      this.showToast(fadingIn ? 'COSMIC FADE-IN' : 'COSMIC FADE-OUT');
       return;
     }
 
@@ -435,7 +401,6 @@ class MixedRealitySolarApp {
       this.ui.btnPause.classList.toggle('is-active', paused);
       this.spatialDock.setButtonState('pause', paused ? 'PLAY' : 'PAUSE', paused);
 
-      // Default select active/Earth planet on pause so resizing works immediately!
       if (paused && !this.solarSystem.getSelectedBody()) {
         const defaultId = this.hologramPanel.activeRecord?.id || 'earth';
         this.solarSystem.selectBody(defaultId);
@@ -443,7 +408,7 @@ class MixedRealitySolarApp {
       this._syncPlanetSizeBar();
       this.showToast(
         paused
-          ? 'PAUSED — SELECT ANY PLANET TO INCREASE OR ADJUST ITS SIZE'
+          ? 'PAUSED — POKE OR SELECT ANY PLANET TO INCREASE ITS SIZE'
           : 'ORBITS PLAYING — CUSTOM PLANET SIZES KEPT'
       );
       return;
@@ -480,7 +445,6 @@ class MixedRealitySolarApp {
     if (actionId === 'reset') {
       this.audio.playButtonClick();
       this.hologramPanel.hide();
-      this.cosmos.setFocusDim(false);
       this.solarSystem.resetTransform(this.isInXR);
       if (!this.isInXR) this.desktopControls.resetView();
       if (!this.cosmos.isVisibleTarget()) {
@@ -496,48 +460,44 @@ class MixedRealitySolarApp {
     }
   }
 
-  _openOrTogglePlanetPanel(rec, toggleIfSame = true) {
+  /**
+   * Poking/selecting a planet ripples & selects it (for pause sizing) WITHOUT opening the Info Panel!
+   */
+  _onPlanetSelectedOnly(rec) {
     if (!rec) return;
     this.solarSystem.selectBody(rec.id);
     this._syncPlanetSizeBar();
-
-    const opened = this.hologramPanel.showForBody(rec, toggleIfSame);
-    this.solarSystem.setFocusedBody(opened ? rec.id : null);
-    this.cosmos.setFocusDim(opened);
-    if (!opened) {
-      this.solarSystem.returnStuckPlanet(rec.id);
-    }
-    this._highlightPlanetPill(opened ? rec.id : this.solarSystem.orbitsPaused ? rec.id : null);
-    if (opened) {
-      this.showToast(`NASA OBSERVATORY · ${rec.data.name.toUpperCase()} — ${rec.data.nasaMission}`);
-    }
+    this._highlightPlanetPill(rec.id);
+    this.showToast(
+      this.solarSystem.orbitsPaused
+        ? `${rec.data.name.toUpperCase()} SELECTED · ADJUST SIZE OR THROW TO OPEN INFO UI`
+        : `${rec.data.name.toUpperCase()} SELECTED · THROW PLANET TO OPEN NASA INFO UI`
+    );
   }
 
+  selectPlanetOnlyById(bodyId) {
+    const rec = this.solarSystem.getBodyById(bodyId);
+    if (!rec) return;
+    this.solarSystem.triggerPokeEffect(bodyId);
+    this.audio.playPoke(rec.index);
+    this._onPlanetSelectedOnly(rec);
+  }
+
+  /**
+   * ONLY throwing a planet opens the curved 3D Info Panel (with planet on LEFT, panel dynamically on RIGHT!).
+   */
   _onPlanetStuckReveal(rec, landingWorldPos) {
     this.solarSystem.selectBody(rec.id);
     this.solarSystem.setFocusedBody(rec.id);
-    this.cosmos.setFocusDim(true); // Smoothly fades everything else into interactive soft black!
     this.hologramPanel.showForBody(rec, false, landingWorldPos);
     this._syncPlanetSizeBar();
     this._highlightPlanetPill(rec.id);
-    this.showToast(`${rec.data.name.toUpperCase()} PINNED IN SPACE · NASA OBSERVATORY OPEN`);
-  }
-
-  pokePlanetById(bodyId, toggleIfSame = true) {
-    const rec = this.solarSystem.getBodyById(bodyId);
-    if (!rec) return;
-    // If another planet was stuck, return it when switching selection
-    if (this.solarSystem.focusedBodyId && this.solarSystem.focusedBodyId !== bodyId) {
-      this.solarSystem.returnStuckPlanet(this.solarSystem.focusedBodyId);
-    }
-    this.solarSystem.triggerPokeEffect(bodyId);
-    this.audio.playPoke(rec.index);
-    this._openOrTogglePlanetPanel(rec, toggleIfSame);
+    this.showToast(`${rec.data.name.toUpperCase()} ON LEFT · POINT AT PANEL & CLICK CLOSE ANYTIME`);
   }
 
   throwPlanetById(bodyId, velocity) {
     const rec = this.solarSystem.getBodyById(bodyId);
-    if (!rec) return;
+    if (!rec || rec.isStar) return;
     const landingWorldPos = this.solarSystem.throwPlanet(bodyId, velocity, this.camera);
     this.audio.playThrowReveal(rec.index);
     this._onPlanetStuckReveal(rec, landingWorldPos);
@@ -646,7 +606,7 @@ class MixedRealitySolarApp {
       const elapsed = clock.elapsedTime;
 
       const fades = this.cosmos.update(dt, elapsed);
-      this.audio.setFadeLevel(Math.max(fades.master, 0.35));
+      this.audio.setFadeLevel(fades.master);
 
       this.handTracking.update(dt, elapsed, this.isInXR);
 
@@ -657,9 +617,7 @@ class MixedRealitySolarApp {
       this.solarSystem.update(dt, elapsed, fades, this.camera);
       this._updateScaleHUD(this.solarSystem.currentScale);
 
-      // Keep Hologram Observatory Window crisp even when background fades into soft black!
-      const panelFade = Math.max(fades.master, this.hologramPanel.isOpen ? 1.0 : 0.0);
-      this.hologramPanel.update(dt, elapsed, this.camera, panelFade);
+      this.hologramPanel.update(dt, elapsed, this.camera, this.solarSystem, fades.master);
       this.spatialDock.update(dt, this.camera, this.isInXR);
 
       this.renderer.render(this.scene, this.camera);

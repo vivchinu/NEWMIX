@@ -229,6 +229,7 @@ export class HologramInfoPanel {
     });
     this.panelMesh = new THREE.Mesh(panelGeo, this.panelMat);
     this.panelMesh.renderOrder = 25;
+    this.panelMesh.userData = { kind: 'panelBody' };
     this.group.add(this.panelMesh);
 
     // 3. Curved luminous top & bottom specular rim lines
@@ -384,32 +385,35 @@ export class HologramInfoPanel {
   }
 
   _buildButtons() {
-    // 6 clean spatial buttons along the curved bottom bar (including per-planet SIZE - / SIZE + when paused!)
+    // 6 bottom spatial buttons + prominent top-right ✕ CLOSE button for effortless far-distance raycast closing!
     const defs = [
-      { id: 'tab_overview', label: 'OVERVIEW', x: -0.246, y: -0.175, w: 0.106, h: 0.042 },
-      { id: 'tab_science', label: 'SCIENCE', x: -0.132, y: -0.175, w: 0.100, h: 0.042 },
-      { id: 'size_down', label: 'SIZE −', x: -0.028, y: -0.175, w: 0.088, h: 0.042 },
-      { id: 'size_up', label: 'SIZE +', x: 0.068, y: -0.175, w: 0.088, h: 0.042 },
-      { id: 'next_photo', label: 'PHOTO', x: 0.168, y: -0.175, w: 0.092, h: 0.042 },
-      { id: 'close', label: 'CLOSE', x: 0.266, y: -0.175, w: 0.088, h: 0.042 },
+      { id: 'close_top', label: '✕ CLOSE', x: 0.270, y: 0.165, w: 0.104, h: 0.048 },
+      { id: 'tab_overview', label: 'OVERVIEW', x: -0.246, y: -0.175, w: 0.106, h: 0.046 },
+      { id: 'tab_science', label: 'SCIENCE', x: -0.132, y: -0.175, w: 0.100, h: 0.046 },
+      { id: 'size_down', label: 'SIZE −', x: -0.028, y: -0.175, w: 0.088, h: 0.046 },
+      { id: 'size_up', label: 'SIZE +', x: 0.068, y: -0.175, w: 0.088, h: 0.046 },
+      { id: 'next_photo', label: 'PHOTO', x: 0.168, y: -0.175, w: 0.092, h: 0.046 },
+      { id: 'close', label: 'RETURN', x: 0.266, y: -0.175, w: 0.090, h: 0.046 },
     ];
 
     this.buttons = [];
     for (const d of defs) {
+      const isClose = d.id === 'close' || d.id === 'close_top';
       const mat = new THREE.MeshBasicMaterial({
-        color:
-          d.id === 'close'
-            ? 0xf28b74
-            : d.id === 'size_up' || d.id === 'size_down'
-            ? 0xffd28a
-            : 0x8cc9ff,
+        color: isClose
+          ? 0xf28b74
+          : d.id === 'size_up' || d.id === 'size_down'
+          ? 0xffd28a
+          : 0x8cc9ff,
         transparent: true,
         opacity: 0.0,
+        side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h), mat);
-      const bz = this._curveZ(d.x) + 0.01;
+      // Slightly generous raycast target padding (+1cm) so far-away hand pointing feels effortless
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w + 0.01, d.h + 0.014), mat);
+      const bz = this._curveZ(d.x) + 0.012;
       mesh.position.set(d.x, d.y, bz);
       mesh.rotation.y = -Math.asin(THREE.MathUtils.clamp(d.x / this.curveRadius, -0.5, 0.5));
       mesh.renderOrder = 29;
@@ -447,6 +451,15 @@ export class HologramInfoPanel {
   getInteractiveMeshes() {
     if (!this.isOpen) return [];
     return this.buttons.map((b) => b.mesh);
+  }
+
+  /**
+   * Returns both clickable buttons and the curved glass surface so hand pointer rays
+   * stop visibly on the panel and highlight buttons from any distance.
+   */
+  getRaycastTargets() {
+    if (!this.isOpen) return [];
+    return [...this.buttons.map((b) => b.mesh), this.panelMesh];
   }
 
   /**
@@ -555,7 +568,7 @@ export class HologramInfoPanel {
     } else if (buttonId === 'next_photo') {
       this.cyclePhoto();
       this.callbacks.onPhotoCycle?.();
-    } else if (buttonId === 'close') {
+    } else if (buttonId === 'close' || buttonId === 'close_top') {
       const closedId = this.activeRecord?.id || null;
       this.hide();
       this.callbacks.onClose?.(closedId);
@@ -688,8 +701,8 @@ export class HologramInfoPanel {
     ctx.fillStyle = 'rgba(208, 224, 246, 0.78)';
     ctx.fillText(data.subtitle, 48, 160);
 
-    // Axial Tilt Graphic Compass Dial (sits neatly left of the floating 3D planet orb!)
-    this._drawAxialTiltDial(ctx, W - 290, 108, 44, data.axialTiltDeg || 0, accent);
+    // Axial Tilt Graphic Compass Dial (sits neatly left of the top-right ✕ CLOSE button!)
+    this._drawAxialTiltDial(ctx, W - 308, 96, 40, data.axialTiltDeg || 0, accent);
 
     // Subtle header divider
     const divGrad = ctx.createLinearGradient(48, 0, W - 48, 0);
@@ -817,13 +830,14 @@ export class HologramInfoPanel {
       const isActiveTab =
         (btn.id === 'tab_overview' && this.activeTab === 'overview') ||
         (btn.id === 'tab_science' && this.activeTab === 'science');
+      const isCloseBtn = btn.id === 'close' || btn.id === 'close_top';
       const isSizeBtn = btn.id === 'size_up' || btn.id === 'size_down';
-      const labelText = btn.id === 'close' && this.openedByThrow ? 'RETURN' : btn.label;
+      const labelText = btn.label;
 
       this._roundRect(ctx, bx, by, bw, bh, 15);
-      if (btn.id === 'close') {
-        ctx.fillStyle = 'rgba(242, 120, 96, 0.18)';
-        ctx.strokeStyle = 'rgba(248, 146, 126, 0.62)';
+      if (isCloseBtn) {
+        ctx.fillStyle = btn.id === 'close_top' ? 'rgba(242, 108, 86, 0.26)' : 'rgba(242, 120, 96, 0.18)';
+        ctx.strokeStyle = 'rgba(255, 146, 126, 0.78)';
       } else if (isActiveTab) {
         ctx.fillStyle = this._hexAlpha(accent, 0.28);
         ctx.strokeStyle = this._hexAlpha(accent, 0.9);
@@ -1118,11 +1132,14 @@ export class HologramInfoPanel {
     if (line.trim()) ctx.fillText(line.trim(), x, curY);
   }
 
-  update(dt, elapsed, camera, masterFade = 1.0) {
+  update(dt, elapsed, camera, solarSystem, masterFade = 1.0) {
     const targetFade = this.isOpen ? masterFade : 0;
     const speed = this.isOpen ? 5.2 : 6.4;
     this.fade = THREE.MathUtils.lerp(this.fade, targetFade, Math.min(1, dt * speed));
     this.openBurst = Math.max(0, this.openBurst - dt * 1.45);
+
+    // Hide redundant top-right mini orb since the real full 3D planet floats unoccluded on the left!
+    this.miniGroup.visible = false;
 
     const visible = this.fade > 0.01 && this.activeRecord;
     this.group.visible = visible;
@@ -1135,70 +1152,59 @@ export class HologramInfoPanel {
     camera.getWorldPosition(this._tmpCamPos);
     this.activeRecord.mesh.getWorldPosition(this._tmpPlanetPos);
 
-    if (this.pinnedWorldAnchor) {
-      // Planet is STUCK where thrown: place curved Observatory Window right beside it facing the user
-      this._tmpDir.subVectors(this.pinnedWorldAnchor, this._tmpCamPos);
-      const rawDist = this._tmpDir.length();
-      if (rawDist > 0.001) this._tmpDir.divideScalar(rawDist);
-      const clampedDist = THREE.MathUtils.clamp(rawDist, 0.72, 1.52);
+    // Compute dynamic, responsive side-by-side placement EVERY FRAME:
+    //  - Thrown planet stays 100% completely visible on the LEFT-HAND SIDE
+    //  - Curved Info Panel adapts dynamically on the RIGHT-HAND SIDE with guaranteed zero overlap!
+    const anchorPos = this._tmpPlanetPos;
+    this._tmpDir.subVectors(anchorPos, this._tmpCamPos);
+    const planetDist = Math.max(0.55, this._tmpDir.length());
+    this._tmpDir.divideScalar(planetDist);
 
-      // Compute viewer-right horizontal vector so the panel floats cleanly next to the stuck planet
-      const viewRight = new THREE.Vector3().crossVectors(this._tmpDir, this._tmpUp).normalize();
-      this.targetPos
-        .copy(this._tmpCamPos)
-        .addScaledVector(this._tmpDir, clampedDist)
-        .addScaledVector(viewRight, 0.24);
-      this.targetPos.y = THREE.MathUtils.clamp(this.pinnedWorldAnchor.y + 0.09, 1.06, 1.70);
-    } else {
-      // Opened by poke/click: float cleanly forward and above the (potentially enlarged) planet
-      this._tmpDir.subVectors(this._tmpCamPos, this._tmpPlanetPos);
-      const distToCam = this._tmpDir.length();
-      if (distToCam > 0.001) this._tmpDir.divideScalar(distToCam);
+    const viewRight = new THREE.Vector3().crossVectors(this._tmpDir, this._tmpUp);
+    if (viewRight.lengthSq() < 0.0001) viewRight.set(1, 0, 0);
+    else viewRight.normalize();
 
-      const scaledR = this.activeRecord.data.radius * (this.activeRecord.currentPlanetScale || 1.0);
-      const liftY = Math.max(0.28, scaledR * 1.75 + 0.22);
-      const pullTowardUser = Math.min(0.52, distToCam * 0.34);
-      this.targetPos
-        .copy(this._tmpPlanetPos)
-        .addScaledVector(this._tmpDir, pullTowardUser)
-        .addScaledVector(this._tmpUp, liftY);
-      this.targetPos.y = THREE.MathUtils.clamp(this.targetPos.y, 1.08, 1.76);
-    }
+    // Responsive panel scale adapted to viewer distance
+    const distScale = THREE.MathUtils.clamp(planetDist * 0.56, 0.82, 1.38);
+    const panelHalfWidthWorld = this.width * 0.5 * distScale;
+
+    // True live visual radius of THIS specific planet (rings, moons, axis, zoom, pause scale!)
+    const planetVisualR = solarSystem
+      ? solarSystem.getPlanetVisualRadiusWorld(this.activeRecord)
+      : this.activeRecord.data.radius * 1.6;
+
+    // Clean dynamic breathing gap so the rightmost edge of planet/rings NEVER touches the panel's left edge
+    const gap = Math.max(0.085, planetVisualR * 0.26);
+    const lateralOffset = planetVisualR + gap + panelHalfWidthWorld;
+
+    this.targetPos
+      .copy(anchorPos)
+      .addScaledVector(viewRight, lateralOffset);
+    this.targetPos.y = THREE.MathUtils.clamp(anchorPos.y + 0.02, 1.06, 1.68);
 
     if (!this.initializedPos) {
       this.group.position.copy(this.targetPos);
       this.initializedPos = true;
     } else {
-      this.group.position.lerp(this.targetPos, Math.min(1, dt * 5.2));
+      this.group.position.lerp(this.targetPos, Math.min(1, dt * 6.5));
     }
 
-    // Subtle organic zero-gravity breathing float
-    this.group.position.y += Math.sin(elapsed * 1.35) * 0.0005;
+    // Subtle zero-gravity float & smooth facing toward user
+    this.group.position.y += Math.sin(elapsed * 1.35) * 0.0004;
     this.group.lookAt(this._tmpCamPos);
 
-    const viewDist = this.group.position.distanceTo(this._tmpCamPos);
-    const distScale = THREE.MathUtils.clamp(viewDist * 0.56, 0.85, 1.48);
-
-    // Smooth holographic unfurl animation on open!
-    const sx = (0.78 + 0.22 * this.fade) * distScale;
+    // Smooth holographic unfurl animation on open
+    const sx = (0.8 + 0.2 * this.fade) * distScale;
     const sy = (0.88 + 0.12 * this.fade) * distScale;
     this.group.scale.set(sx, sy, distScale);
 
-    // Apply opacities across all stereo layers
+    // Apply opacities across stereo layers
     this.panelMat.opacity = this.fade;
     this.backGlowMat.opacity = this.fade * 0.14;
-    this.frameMat.opacity = this.fade * 0.68;
-    this.bracketMat.opacity = this.fade * 0.85;
-    this.tetherMat.opacity = this.fade * 0.45;
-    this.miniMat.opacity = this.fade * 0.96;
-    this.miniRingMat.opacity = this.fade * 0.85;
-    this.cradleMat.opacity = this.fade * 0.65;
+    this.frameMat.opacity = this.fade * 0.72;
+    this.bracketMat.opacity = this.fade * 0.88;
+    this.tetherMat.opacity = this.fade * 0.52;
     this.moteMat.opacity = this.fade * 0.68;
-
-    // Spin floating 3D miniature hologram orb & cradle gently
-    this.miniSphere.rotation.y += dt * 0.55;
-    this.cradleRing.rotation.z = elapsed * 0.65;
-    this.cradleRing.rotation.y = Math.sin(elapsed * 0.5) * 0.28;
 
     // Portal unfurl ring burst
     if (this.openBurst > 0.01) {
@@ -1223,19 +1229,21 @@ export class HologramInfoPanel {
     }
     mPos.needsUpdate = true;
 
-    // Update luminous tether from bottom edge of Observatory Window to the planet
-    const cardBottomWorld = new THREE.Vector3(0, -this.height / 2, 0);
-    this.group.localToWorld(cardBottomWorld);
+    // Horizontal luminous connector tether from LEFT edge of panel to RIGHT edge of the stuck planet!
+    const cardLeftWorld = new THREE.Vector3(-this.width / 2, 0, this._curveZ(-this.width / 2));
+    this.group.localToWorld(cardLeftWorld);
+    const planetRightEdge = anchorPos.clone().addScaledVector(viewRight, planetVisualR * 0.96);
+
     const posAttr = this.tetherLine.geometry.attributes.position;
-    posAttr.setXYZ(0, cardBottomWorld.x, cardBottomWorld.y, cardBottomWorld.z);
-    posAttr.setXYZ(1, this._tmpPlanetPos.x, this._tmpPlanetPos.y, this._tmpPlanetPos.z);
+    posAttr.setXYZ(0, cardLeftWorld.x, cardLeftWorld.y, cardLeftWorld.z);
+    posAttr.setXYZ(1, planetRightEdge.x, planetRightEdge.y, planetRightEdge.z);
     posAttr.needsUpdate = true;
 
-    // Animate 3D pokeable button hover & physical press-depth
+    // Animate 3D raycast / poke button hover glow & physical press-depth
     for (const btn of this.buttons) {
       btn.hover = THREE.MathUtils.lerp(btn.hover, 0, Math.min(1, dt * 8));
       btn.press = THREE.MathUtils.lerp(btn.press, 0, Math.min(1, dt * 10));
-      btn.mat.opacity = (btn.hover * 0.34 + btn.press * 0.52) * this.fade;
+      btn.mat.opacity = (btn.hover * 0.45 + btn.press * 0.55) * this.fade;
       btn.mesh.position.z = btn.baseZ - btn.press * 0.008;
     }
   }

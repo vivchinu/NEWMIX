@@ -4,15 +4,16 @@ An interactive **Mixed Reality (`immersive-ar`) Solar System** built with **Thre
 
 Live HTTPS URL: **https://vivchinu.github.io/NEWMIX/**
 
-## Quest 3 Hand Tracking Gestures
+## Quest 3 Hand Tracking & Raycast Interactions
 
 | Gesture | Action |
 | --- | --- |
-| **Two-Hand Middle Pinch** (Thumb + Middle Finger on **both hands**) | **Zoom In / Zoom Out** — pinch middle fingers on both hands and spread apart to zoom in, or bring hands together to zoom out (one-hand middle pinch is disabled). |
-| **Grab Planet & Throw Away** (Thumb + Index on Planet / Axis Poles) | **Hold steady (no rotation) & Throw to Stick** — pinch any planet to hold it cleanly without rotation, then throw it away: it **sticks right where it lands**, softly dims the surroundings into an **interactive soft-black veil**, and opens its curved **3D NASA Observatory Window** beside it! Poke **RETURN** to glide it back to orbit. |
-| **Pause → Select Planet → Resize** | Tap **PAUSE**, select any planet (poke/pinch/click), and tap **`SIZE +` / `SIZE −`** (on the 3D Observatory Window, 3D MR Dock, or Desktop slider) to scale each planet independently. |
-| **Lock / Unlock Solar System Area** | Grabbing while orbits are playing automatically **locks the solar system's room area** (golden perimeter ring) so it never drifts accidentally; toggle **LOCKED / UNLOCKED** anytime via the button on the 3D dock or top bar. |
-| **Interactive Soft-Black Fade** | Everything smoothly fades into a calm, interactive **soft-black veil** during planet inspection or when toggling **Fade Out / Dim**, keeping stars shimmering and every control interactive. |
+| **Two-Hand Middle Pinch** (Thumb + Middle Finger on **both hands**) | **Zoom In / Zoom Out** — pinch middle fingers on both hands and spread apart to zoom in, or bring hands together to zoom out. |
+| **Grab Planet & Throw Away** (Thumb + Index on Planet / Axis Poles) | **Throw-Only UI Showcase** — hold any planet cleanly without rotation and throw it away: the planet **sticks cleanly on the left-hand side** and the curved **3D NASA Observatory Panel** opens dynamically on the **right-hand side** with zero overlap (adapting automatically to any planet's size, rings, and scale). |
+| **Far-Distance Hand Raycasting** (Point hand at Panel or Dock + Index Pinch) | **Interact & Close from Far Away** — pointing your hand toward the 3D Info Panel or Control Dock projects a laser pointer and glowing cursor reticle from up to 8m away; pinch thumb + index to click **`✕ CLOSE`**, **`RETURN`**, **`OVERVIEW`**, **`SCIENCE`**, **`SIZE + / −`**, **`PHOTO`**, or dock controls. |
+| **Extended Index Fingertip Poke** | **Select & Ripple Only** — poking any planet triggers a ripple and selects it (for pause-mode sizing) without opening the Info Panel. |
+| **Pause → Select Planet → Resize** | Tap **PAUSE**, poke/select any planet, and tap **`SIZE +` / `SIZE −`** to resize each planet independently. |
+| **Lock / Unlock Solar System Area** | Grabbing while playing automatically locks the solar system's room area (golden perimeter ring); toggle **LOCKED / UNLOCKED** anytime via the button. |
 
 ## Running Locally
 

@@ -6,7 +6,7 @@
     <title>NASA Mixed Reality Solar System — Quest 3 WebXR</title>
     <meta
       name="description"
-      content="Explore an interactive NASA Mixed Reality Solar System in your room on Meta Quest 3 with two-hand middle-pinch zoom, sticky planet throw-to-inspect, pause per-planet resizing, and area lock."
+      content="Explore an interactive NASA Mixed Reality Solar System in your room on Meta Quest 3 with two-hand middle-pinch zoom, sticky planet throw-to-inspect, far-distance hand raycasting, pause per-planet resizing, and area lock."
     />
     <link
       rel="icon"
@@ -45,10 +45,7 @@
           <button id="btn-pause" class="btn" type="button" title="Pause Orbits to Resize Individual Planets">
             Pause
           </button>
-          <button id="btn-dim" class="btn is-active" type="button" title="Cycle Interactive Soft-Black Veil (Auto / On / Off)">
-            Dim: Auto
-          </button>
-          <button id="btn-fade" class="btn" type="button" title="Fade Everything Softly to Black & Back">
+          <button id="btn-fade" class="btn" type="button" title="Fade Solar System Out / In">
             Fade Out
           </button>
           <button id="btn-stars" class="btn is-active" type="button" title="Cycle Cosmic Starfield Depth">
@@ -80,16 +77,16 @@
               <span class="gesture-desc">Pinch middle fingers on BOTH hands &amp; spread to zoom in/out (Desktop: Scroll)</span>
             </li>
             <li>
-              <span class="gesture-key">Grab &amp; Throw</span>
-              <span class="gesture-desc">Pinch planet steadily (no rotation) &amp; throw it — it sticks there &amp; opens its NASA panel</span>
+              <span class="gesture-key">Throw → Open UI</span>
+              <span class="gesture-desc">Grab &amp; throw any planet — sticks on LEFT &amp; opens panel on RIGHT (poke selects only)</span>
             </li>
             <li>
-              <span class="gesture-key">Pause → Resize</span>
-              <span class="gesture-desc">Pause orbits, select any planet, and scale each planet individually</span>
+              <span class="gesture-key">Point &amp; Pinch UI</span>
+              <span class="gesture-desc">Raycast-point at the panel or dock from any distance &amp; pinch to click or close</span>
             </li>
             <li>
-              <span class="gesture-key">Lock / Unlock</span>
-              <span class="gesture-desc">Area auto-locks on grab while playing; toggle Lock/Unlock anytime with the button</span>
+              <span class="gesture-key">Pause / Lock</span>
+              <span class="gesture-desc">Pause to resize each planet individually; Lock/Unlock freezes room area while playing</span>
             </li>
           </ul>
         </aside>
@@ -114,7 +111,7 @@
             <button id="btn-planet-size-reset" class="size-reset-btn" type="button" title="Reset All Planet Sizes">1×</button>
           </div>
 
-          <div class="planet-dock" id="planet-dock" role="toolbar" aria-label="Quick Planet Selector"></div>
+          <div class="planet-dock" id="planet-dock" role="toolbar" aria-label="Planet Selector and Throw Preview"></div>
         </div>
       </footer>
     </div>
@@ -126,7 +123,7 @@
         <div class="modal-eyebrow">Meta Quest 3 Passthrough Ready</div>
         <h2 class="modal-title" id="xr-modal-title">Open in Meta Quest Browser</h2>
         <div class="modal-body">
-          This browser doesn’t report native WebXR <code>immersive-ar</code> passthrough. You can test every interaction right here on desktop (drag &amp; flick planets to stick them, pause to resize each planet, toggle Lock Area &amp; Soft-Black Dim), or open directly on your Quest 3:
+          This browser doesn’t report native WebXR <code>immersive-ar</code> passthrough. You can test every interaction right here on desktop (drag &amp; flick any planet to throw it left and open the panel on the right, pause to resize each planet, click panel buttons from any distance), or open directly on your Quest 3:
           <ol>
             <li>Enable <strong>Hand Tracking</strong> in Quest 3 Settings → Movement Tracking.</li>
             <li>Open <strong>https://vivchinu.github.io/NEWMIX/</strong> in <strong>Meta Quest Browser</strong>.</li>

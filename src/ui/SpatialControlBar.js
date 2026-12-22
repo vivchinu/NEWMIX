@@ -1,12 +1,11 @@
 import * as THREE from 'three';
 
 /**
- * SpatialControlBar — Floating 3D Mixed Reality Dock for bare-hand Quest 3 poking:
+ * SpatialControlBar — Floating 3D Mixed Reality Dock (clickable by direct poke OR far-distance hand raycast!):
  *  - LOCK / UNLOCK  (locks & unlocks the Solar System's physical room area)
  *  - PAUSE / PLAY   (pauses orbits to enable independent per-planet resizing)
  *  - SIZE − / SIZE + (shrink / grow the currently selected planet while paused)
- *  - SOFT BLK       (interactive soft-black immersion veil: AUTO / ON / OFF)
- *  - FADE OUT / IN  (smooth fade into soft-black twilight & back)
+ *  - FADE OUT / IN  (smooth cosmic fade-out & fade-in)
  *  - RESET          (returns stuck planets, resets sizes, unlocks & recenters)
  */
 export class SpatialControlBar {
@@ -21,14 +20,13 @@ export class SpatialControlBar {
     this.scene.add(this.group);
 
     this.visibleInXR = true;
-    this.statusText = '2-HAND MIDDLE PINCH: ZOOM · THROW PLANET: STICK & NASA INFO';
+    this.statusText = '2-HAND MID PINCH: ZOOM · THROW PLANET: OPEN UI · POINT & PINCH: CLICK UI';
 
     this.buttons = [
       { id: 'lock', label: 'UNLOCKED', active: false, accent: 'gold' },
       { id: 'pause', label: 'PAUSE', active: false },
       { id: 'size_down', label: 'SIZE −', active: false, accent: 'gold' },
       { id: 'size_up', label: 'SIZE +', active: false, accent: 'gold' },
-      { id: 'soft_black', label: 'DIM: AUTO', active: true },
       { id: 'fade', label: 'FADE OUT', active: false },
       { id: 'reset', label: 'RESET', active: false },
     ];
@@ -37,26 +35,27 @@ export class SpatialControlBar {
   }
 
   _buildDock() {
-    const btnW = 0.106;
-    const btnH = 0.044;
-    const gap = 0.010;
+    const btnW = 0.114;
+    const btnH = 0.048;
+    const gap = 0.011;
     const totalW = this.buttons.length * btnW + (this.buttons.length - 1) * gap;
     const startX = -totalW / 2 + btnW / 2;
 
-    const backGeo = new THREE.PlaneGeometry(totalW + 0.044, 0.118);
+    const backGeo = new THREE.PlaneGeometry(totalW + 0.044, 0.122);
     this.backMat = new THREE.MeshBasicMaterial({
       color: 0x070c17,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.80,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const backMesh = new THREE.Mesh(backGeo, this.backMat);
-    backMesh.position.set(0, 0.014, -0.004);
-    this.group.add(backMesh);
+    this.backMesh = new THREE.Mesh(backGeo, this.backMat);
+    this.backMesh.position.set(0, 0.014, -0.004);
+    this.backMesh.userData = { kind: 'dockBody' };
+    this.group.add(this.backMesh);
 
     const bw = (totalW + 0.044) / 2;
-    const bh = 0.118 / 2;
+    const bh = 0.122 / 2;
     const borderPts = [
       new THREE.Vector3(-bw, 0.014 - bh, -0.002),
       new THREE.Vector3(bw, 0.014 - bh, -0.002),
@@ -85,7 +84,7 @@ export class SpatialControlBar {
       depthWrite: false,
     });
     const statusMesh = new THREE.Mesh(new THREE.PlaneGeometry(totalW + 0.02, 0.032), this.statusMat);
-    statusMesh.position.set(0, 0.050, 0.001);
+    statusMesh.position.set(0, 0.052, 0.001);
     this.group.add(statusMesh);
     this._redrawStatus();
 
@@ -101,6 +100,7 @@ export class SpatialControlBar {
         map: tex,
         transparent: true,
         opacity: 0.96,
+        side: THREE.DoubleSide,
         depthWrite: false,
       });
 
@@ -163,8 +163,8 @@ export class SpatialControlBar {
         ctx.strokeStyle = 'rgba(155, 214, 255, 0.82)';
       }
     } else {
-      ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)';
-      ctx.strokeStyle = hovered ? 'rgba(255, 224, 168, 0.72)' : 'rgba(255, 255, 255, 0.22)';
+      ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = hovered ? 'rgba(255, 224, 168, 0.78)' : 'rgba(255, 255, 255, 0.22)';
     }
     ctx.fill();
     ctx.lineWidth = 3;
@@ -201,6 +201,11 @@ export class SpatialControlBar {
     return this.buttons.map((b) => b.mesh);
   }
 
+  getRaycastTargets() {
+    if (!this.group.visible) return [];
+    return [...this.buttons.map((b) => b.mesh), this.backMesh];
+  }
+
   triggerButton(buttonId) {
     const btn = this.buttons.find((b) => b.id === buttonId);
     if (!btn) return;
@@ -212,12 +217,12 @@ export class SpatialControlBar {
     if (!this.group.visible) return null;
     const localTip = tipWorldPos.clone();
     this.group.worldToLocal(localTip);
-    if (Math.abs(localTip.z) > 0.036) return null;
+    if (Math.abs(localTip.z) > 0.038) return null;
 
     for (const btn of this.buttons) {
       if (
-        Math.abs(localTip.x - btn.x) <= btn.w * 0.55 &&
-        Math.abs(localTip.y - btn.y) <= btn.h * 0.65
+        Math.abs(localTip.x - btn.x) <= btn.w * 0.56 &&
+        Math.abs(localTip.y - btn.y) <= btn.h * 0.68
       ) {
         return btn.id;
       }
