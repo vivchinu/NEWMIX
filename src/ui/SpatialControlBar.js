@@ -1,20 +1,20 @@
 import * as THREE from 'three';
 
 /**
- * SpatialControlBar — Portrait Card-Format 3D Palm Menu for Meta Quest 3 Mixed Reality.
+ * SpatialControlBar — Portrait Card-Format 3D Quick Menu + Tactile 3D Wrist Button.
  *
- * Replaces the old bottom horizontal dock completely:
- *  - Appears automatically when you look at your open palm (left or right hand),
- *    or when toggled/turned with Quest controllers (and previewable on Desktop via "Menu").
- *  - Clean portrait card format (0.30m × 0.45m, ultra-crisp 780×1170 canvas) with ONLY:
- *      1. LOCK / UNLOCK AREA
- *      2. PAUSE / PLAY ORBITS
- *      3. FADE / REVEAL COSMOS
- *      4. TUTORIAL
- *      5. RESET SYSTEM
- *    (No SIZE − / SIZE + buttons on the palm menu.)
- *  - Supports BOTH direct close-range fingertip poke (with your opposite hand)
- *    AND far-distance hand/controller laser raycast clicking.
+ * Replaces the old bottom bar and automatic palm gesture:
+ *  - Hands: A sleek circular glowing 3D MENU button sits directly on your wrist;
+ *    pressing (poking) it with your other hand's finger (or raycast-clicking it) opens/closes the Portrait Card!
+ *  - Controllers: Press A / B / X / Y on Quest Touch Plus controllers to open/close the Portrait Card!
+ *  - Desktop: Click "Menu Card" (or press M) to preview and click the 3D Portrait Card with the mouse.
+ *  - Clean Portrait Card format (0.30m × 0.45m, 780×1170 canvas) with ONLY:
+ *      1. Area Lock (LOCKED / UNLOCKED)
+ *      2. Orbits (PLAYING / PAUSED)
+ *      3. Cosmos Fade (VISIBLE / FADED)
+ *      4. Tutorial (OPEN / CLOSE)
+ *      5. Reset System (RESET)
+ *    plus a clean top-right ✕ close button (no SIZE − / SIZE + buttons).
  */
 export class SpatialControlBar {
   constructor(scene, callbacks = {}) {
@@ -22,14 +22,14 @@ export class SpatialControlBar {
     this.callbacks = callbacks;
 
     this.group = new THREE.Group();
-    this.group.name = 'SpatialPalmCardMenu';
+    this.group.name = 'SpatialPortraitMenuCard';
     this.group.visible = false;
     this.scene.add(this.group);
 
-    // Portrait spatial card dimensions (2:3 vertical portrait aspect, exact 2600 px/m sharpness!)
+    // Portrait spatial card dimensions (2:3 vertical portrait aspect, 2600 px/m sharpness)
     this.width = 0.30;
     this.height = 0.45;
-    this.curveRadius = 1.6;
+    this.curveRadius = 1.65;
 
     this.canvas = document.createElement('canvas');
     this.canvas.width = 780;
@@ -42,24 +42,37 @@ export class SpatialControlBar {
     this.texture.minFilter = THREE.LinearMipmapLinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
 
-    this.statusText = 'PALM GESTURE ACTIVE';
+    this.statusText = 'PRESS WRIST BUTTON OR CONTROLLER A/B/X/Y FOR MENU';
     this.isOpen = false;
-    this.fade = 0;
-    this.hasPositioned = false;
+    this.xrMenuOpen = false;
     this.desktopPreviewOpen = false;
+    this.fade = 0;
+    this.hasAnchored = false;
 
-    // Live anchor from palm / controller recognition
-    this.palmActive = false;
-    this.palmWorldPos = new THREE.Vector3(0, 1.32, -0.65);
-    this.cardTargetPos = new THREE.Vector3(0, 1.38, -0.68);
-    this.palmHandedness = 'left';
+    // Floating menu anchor position (set comfortably in front of user when opened)
+    this.cardAnchorPos = new THREE.Vector3(0, 1.38, -0.82);
+
+    // Tactile 3D Wrist Button state (attached smoothly to tracked hand's wrist in XR)
+    this.wristButtonVisible = false;
+    this.hasWristAnchored = false;
+    this.wristButtonWorldPos = new THREE.Vector3();
+    this.wristButtonHover = 0;
+    this.wristButtonPress = 0;
 
     this._tmpCamPos = new THREE.Vector3();
     this._tmpCamDir = new THREE.Vector3();
     this._tmpRight = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
 
-    // Strictly the 5 clean portrait menu rows (NO SIZE − / SIZE +!)
+    // Strictly the 5 clean portrait menu rows (NO SIZE − / SIZE +!) + top-right ✕ close button
+    this.closeButtonDef = {
+      id: 'close_menu',
+      px: 658,
+      py: 34,
+      pw: 84,
+      ph: 80,
+    };
+
     this.buttons = [
       {
         id: 'lock',
@@ -124,8 +137,9 @@ export class SpatialControlBar {
     ];
 
     this._buildPortraitCard();
-    this._buildPalmHaloAndTether();
+    this._buildWristButton();
     this._redrawCard();
+    this._redrawWristButton();
   }
 
   _curveZ(x) {
@@ -145,22 +159,7 @@ export class SpatialControlBar {
   }
 
   _buildPortraitCard() {
-    // 1. Subtle stereo ambient glow backplate
-    const backGeo = this._createCurvedPlane(this.width + 0.024, this.height + 0.024, 16);
-    this.backGlowMat = new THREE.MeshBasicMaterial({
-      color: 0xf4b860,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    this.backGlowMesh = new THREE.Mesh(backGeo, this.backGlowMat);
-    this.backGlowMesh.position.z = -0.008;
-    this.backGlowMesh.renderOrder = 30;
-    this.group.add(this.backGlowMesh);
-
-    // 2. Main crisp curved Portrait Card canvas
+    // Crisp curved Portrait Card canvas (rounded edges drawn cleanly inside transparent canvas)
     const cardGeo = this._createCurvedPlane(this.width, this.height, 18);
     this.cardMat = new THREE.MeshBasicMaterial({
       map: this.texture,
@@ -174,38 +173,16 @@ export class SpatialControlBar {
     this.cardMesh.userData = { kind: 'dockBody' };
     this.group.add(this.cardMesh);
 
-    // 3. Specular curved top & bottom edge accent lines
-    const buildRim = (y, zOff) => {
-      const pts = [];
-      for (let i = 0; i <= 18; i++) {
-        const x = -this.width / 2 + (i / 18) * this.width;
-        pts.push(new THREE.Vector3(x, y, this._curveZ(x) + zOff));
-      }
-      return new THREE.BufferGeometry().setFromPoints(pts);
-    };
-    this.rimMat = new THREE.LineBasicMaterial({
-      color: 0xffd793,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.topRim = new THREE.Line(buildRim(this.height / 2, 0.004), this.rimMat);
-    this.botRim = new THREE.Line(buildRim(-this.height / 2, 0.004), this.rimMat);
-    this.topRim.renderOrder = 32;
-    this.botRim.renderOrder = 32;
-    this.group.add(this.topRim, this.botRim);
+    // Build 3D interactive hit planes for the 5 portrait rows + top-right ✕ close button
+    this.allHitButtons = [];
 
-    // 4. Exact 1:1 3D hit-plane buttons aligned with the 5 portrait rows
-    for (const btn of this.buttons) {
-      const x = ((btn.px + btn.pw / 2) / this.canvas.width - 0.5) * this.width;
-      const y = (0.5 - (btn.py + btn.ph / 2) / this.canvas.height) * this.height;
-      const w = (btn.pw / this.canvas.width) * this.width;
-      const h = (btn.ph / this.canvas.height) * this.height;
+    const addHitButton = (def, colorHex) => {
+      const x = ((def.px + def.pw / 2) / this.canvas.width - 0.5) * this.width;
+      const y = (0.5 - (def.py + def.ph / 2) / this.canvas.height) * this.height;
+      const w = (def.pw / this.canvas.width) * this.width;
+      const h = (def.ph / this.canvas.height) * this.height;
       const baseZ = this._curveZ(x) + 0.010;
 
-      const colorHex =
-        btn.accent === 'gold' ? 0xffd28a : btn.accent === 'coral' ? 0xf28b74 : 0x8cc9ff;
       const mat = new THREE.MeshBasicMaterial({
         color: colorHex,
         transparent: true,
@@ -218,68 +195,142 @@ export class SpatialControlBar {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.008, h + 0.008), mat);
       mesh.position.set(x, y, baseZ);
       mesh.renderOrder = 33;
-      mesh.userData = { kind: 'dockButton', buttonId: btn.id };
+      mesh.userData = { kind: 'dockButton', buttonId: def.id };
       this.group.add(mesh);
 
-      btn.x = x;
-      btn.y = y;
-      btn.w = w;
-      btn.h = h;
-      btn.baseZ = baseZ;
-      btn.mesh = mesh;
-      btn.mat = mat;
-      btn.hover = 0;
-      btn.press = 0;
+      def.x = x;
+      def.y = y;
+      def.w = w;
+      def.h = h;
+      def.baseZ = baseZ;
+      def.mesh = mesh;
+      def.mat = mat;
+      def.hover = 0;
+      def.press = 0;
+      this.allHitButtons.push(def);
+    };
+
+    addHitButton(this.closeButtonDef, 0xf28b74);
+    for (const btn of this.buttons) {
+      const colorHex =
+        btn.accent === 'gold' ? 0xffd28a : btn.accent === 'coral' ? 0xf28b74 : 0x8cc9ff;
+      addHitButton(btn, colorHex);
     }
   }
 
-  _buildPalmHaloAndTether() {
-    // Glowing circular palm-recognition halo floating softly right on the user's open palm
-    this.palmHaloGroup = new THREE.Group();
-    this.palmHaloGroup.visible = false;
-    this.scene.add(this.palmHaloGroup);
+  /**
+   * Builds the sleek, tactile 3D Wrist Menu Button (smartwatch-style glowing holographic disc)
+   * worn cleanly on the user's wrist during Meta Quest 3 hand tracking.
+   */
+  _buildWristButton() {
+    this.wristGroup = new THREE.Group();
+    this.wristGroup.name = 'WristMenuButton';
+    this.wristGroup.visible = false;
+    this.scene.add(this.wristGroup);
 
-    this.palmOuterMat = new THREE.MeshBasicMaterial({
+    this.wristRadius = 0.028; // 5.6cm comfortable wearable disc — effortless to see & press!
+
+    this.wristCanvas = document.createElement('canvas');
+    this.wristCanvas.width = 256;
+    this.wristCanvas.height = 256;
+    this.wristCtx = this.wristCanvas.getContext('2d');
+    this.wristTex = new THREE.CanvasTexture(this.wristCanvas);
+    this.wristTex.colorSpace = THREE.SRGBColorSpace;
+    this.wristTex.anisotropy = 4;
+
+    this.wristDiscMat = new THREE.MeshBasicMaterial({
+      map: this.wristTex,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.wristButtonMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(this.wristRadius, 36),
+      this.wristDiscMat
+    );
+    this.wristButtonMesh.renderOrder = 35;
+    this.wristButtonMesh.userData = { kind: 'wristButton' };
+    this.wristGroup.add(this.wristButtonMesh);
+
+    // Subtle glowing outer pulse ring around the wrist button
+    this.wristRingMat = new THREE.MeshBasicMaterial({
       color: 0xf4b860,
       transparent: true,
-      opacity: 0,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.palmOuterRing = new THREE.Mesh(new THREE.RingGeometry(0.022, 0.028, 36), this.palmOuterMat);
-    this.palmOuterRing.renderOrder = 32;
+    this.wristOuterRing = new THREE.Mesh(
+      new THREE.RingGeometry(this.wristRadius * 1.04, this.wristRadius * 1.18, 36),
+      this.wristRingMat
+    );
+    this.wristOuterRing.position.z = 0.001;
+    this.wristOuterRing.renderOrder = 34;
+    this.wristGroup.add(this.wristOuterRing);
+  }
 
-    this.palmInnerMat = new THREE.MeshBasicMaterial({
-      color: 0x8cd2ff,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.palmInnerRing = new THREE.Mesh(new THREE.RingGeometry(0.008, 0.013, 28), this.palmInnerMat);
-    this.palmInnerRing.renderOrder = 32;
+  _redrawWristButton() {
+    const ctx = this.wristCtx;
+    const S = 256;
+    const c = S / 2;
+    const isOpen = this.xrMenuOpen;
+    const hovered = this.wristButtonHover > 0.25;
 
-    this.palmHaloGroup.add(this.palmOuterRing, this.palmInnerRing);
+    ctx.clearRect(0, 0, S, S);
 
-    // Subtle luminous beam connecting the recognized palm to the bottom of the Portrait Card
-    const tetherGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ]);
-    this.tetherMat = new THREE.LineBasicMaterial({
-      color: 0xf4b860,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.tetherLine = new THREE.Line(tetherGeo, this.tetherMat);
-    this.tetherLine.frustumCulled = false;
-    this.tetherLine.visible = false;
-    this.tetherLine.renderOrder = 31;
-    this.scene.add(this.tetherLine);
+    // High-contrast circular obsidian watch button face
+    ctx.beginPath();
+    ctx.arc(c, c, 118, 0, Math.PI * 2);
+    ctx.fillStyle = isOpen
+      ? 'rgba(38, 26, 12, 0.96)'
+      : hovered
+      ? 'rgba(18, 30, 52, 0.96)'
+      : 'rgba(6, 10, 20, 0.95)';
+    ctx.fill();
+
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = isOpen ? '#ffd793' : hovered ? '#ffe5b4' : '#7cc6ff';
+    ctx.stroke();
+
+    if (isOpen) {
+      // Crisp ✕ close icon + CLOSE label
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(c - 30, c - 44);
+      ctx.lineTo(c + 30, c + 16);
+      ctx.moveTo(c + 30, c - 44);
+      ctx.lineTo(c - 30, c + 16);
+      ctx.stroke();
+
+      ctx.font = '700 32px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#ffe5b4';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('CLOSE', c, c + 64);
+    } else {
+      // Clean 3-bar menu icon + MENU label
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 12;
+      ctx.lineCap = 'round';
+      for (const dy of [-42, -16, 10]) {
+        ctx.beginPath();
+        ctx.moveTo(c - 42, c + dy);
+        ctx.lineTo(c + 42, c + dy);
+        ctx.stroke();
+      }
+
+      ctx.font = '700 34px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#ffd98e';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('MENU', c, c + 62);
+    }
+
+    this.wristTex.needsUpdate = true;
   }
 
   _roundRect(ctx, x, y, w, h, r) {
@@ -301,7 +352,6 @@ export class SpatialControlBar {
     ctx.lineJoin = 'round';
 
     if (iconType === 'lock') {
-      // Minimal padlock
       this._roundRect(ctx, cx - 18, cy - 4, 36, 28, 7);
       ctx.stroke();
       ctx.beginPath();
@@ -311,13 +361,11 @@ export class SpatialControlBar {
       ctx.arc(cx, cy + 9, 3.5, 0, Math.PI * 2);
       ctx.fill();
     } else if (iconType === 'pause') {
-      // Crisp pause / play bars
       this._roundRect(ctx, cx - 14, cy - 17, 10, 34, 4);
       ctx.fill();
       this._roundRect(ctx, cx + 4, cy - 17, 10, 34, 4);
       ctx.fill();
     } else if (iconType === 'fade') {
-      // Eclipse / cosmos ring
       ctx.beginPath();
       ctx.arc(cx, cy, 18, 0, Math.PI * 2);
       ctx.stroke();
@@ -325,7 +373,6 @@ export class SpatialControlBar {
       ctx.arc(cx + 5, cy, 13, -Math.PI * 0.5, Math.PI * 0.5);
       ctx.fill();
     } else if (iconType === 'tutorial') {
-      // Spark / orbital guide emblem
       ctx.beginPath();
       ctx.arc(cx, cy, 8, 0, Math.PI * 2);
       ctx.fill();
@@ -333,7 +380,6 @@ export class SpatialControlBar {
       ctx.ellipse(cx, cy, 22, 10, -0.45, 0, Math.PI * 2);
       ctx.stroke();
     } else if (iconType === 'reset') {
-      // Circular reset arrow
       ctx.beginPath();
       ctx.arc(cx, cy, 16, 0.45, Math.PI * 1.9);
       ctx.stroke();
@@ -353,12 +399,12 @@ export class SpatialControlBar {
 
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Solid high-contrast deep obsidian portrait card backing
+    // 1. High-contrast rounded deep obsidian portrait card (true transparent corners outside border)
     this._roundRect(ctx, 12, 12, W - 24, H - 24, 44);
     ctx.fillStyle = 'rgba(5, 8, 16, 0.985)';
     ctx.fill();
 
-    // Subtle warm top glow
+    // Soft top solar warmth
     const glow = ctx.createRadialGradient(W / 2, 70, 20, W / 2, 70, 420);
     glow.addColorStop(0, 'rgba(244, 184, 96, 0.16)');
     glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -369,27 +415,42 @@ export class SpatialControlBar {
     ctx.fillRect(0, 0, W, 320);
     ctx.restore();
 
-    // Crisp outer card border
+    // Crisp outer border
     this._roundRect(ctx, 12, 12, W - 24, H - 24, 44);
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = 'rgba(220, 238, 255, 0.34)';
     ctx.stroke();
 
     // 2. Portrait Card Header
-    // Delicate glowing solar accent bar centered at top
-    this._roundRect(ctx, W / 2 - 44, 34, 88, 7, 4);
+    this._roundRect(ctx, 48, 42, 68, 7, 4);
     ctx.fillStyle = '#f4b860';
     ctx.fill();
 
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.font = '700 22px "JetBrains Mono", monospace';
     ctx.fillStyle = '#ffd98e';
-    ctx.fillText('PALM MENU  ·  SOLAR SYSTEM', W / 2, 86);
+    ctx.fillText('SOLAR SYSTEM MENU', 48, 86);
 
     ctx.font = '700 46px "Space Grotesk", system-ui, sans-serif';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('Quick Controls', W / 2, 146);
+    ctx.fillText('Quick Controls', 48, 146);
+
+    // Clean top-right ✕ Close button
+    const cb = this.closeButtonDef;
+    const cbHov = cb.hover > 0.25;
+    this._roundRect(ctx, cb.px, cb.py, cb.pw, cb.ph, 22);
+    ctx.fillStyle = cbHov ? 'rgba(242, 108, 86, 0.44)' : 'rgba(242, 108, 86, 0.24)';
+    ctx.fill();
+    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = cbHov ? '#ffffff' : 'rgba(255, 165, 146, 0.88)';
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 34px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('✕', cb.px + cb.pw / 2, cb.py + cb.ph / 2 + 1);
 
     // Hairline divider
     ctx.strokeStyle = 'rgba(220, 238, 255, 0.18)';
@@ -426,7 +487,6 @@ export class SpatialControlBar {
       ctx.lineWidth = 3;
       ctx.stroke();
 
-      // Left icon disc
       const iconCx = btn.px + 64;
       const iconCy = btn.py + btn.ph / 2;
       ctx.beginPath();
@@ -447,14 +507,12 @@ export class SpatialControlBar {
         : '#d8eaff';
       this._drawRowIcon(ctx, btn.icon, iconCx, iconCy, iconColor);
 
-      // Action Title (big pure white!)
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.font = '700 34px "Space Grotesk", system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.fillText(btn.title, btn.px + 122, iconCy + 1);
 
-      // Right State Badge Pill
       const badgeW = 196;
       const badgeH = 56;
       const badgeX = btn.px + btn.pw - badgeW - 24;
@@ -481,35 +539,58 @@ export class SpatialControlBar {
       ctx.fillText(btn.badge, badgeX + badgeW / 2, iconCy + 1);
     }
 
-    // Subtle footer hint
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '600 19px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(196, 218, 246, 0.75)';
+    ctx.fillStyle = 'rgba(196, 218, 246, 0.78)';
     ctx.fillText('POKE OR POINT & CLICK ANY OPTION', W / 2, H - 40);
 
     this.texture.needsUpdate = true;
   }
 
   /**
-   * Called every XR frame by HandTrackingManager with live Palm-Up recognition pose
-   * (or Quest controller palm/toggle menu pose).
+   * Updates the 3D Wrist Button's live world position on the tracked hand's wrist.
    */
-  setPalmPose({ active, palmWorldPos, handedness = 'left' }) {
-    this.palmActive = !!active;
-    if (active && palmWorldPos) {
-      this.palmWorldPos.copy(palmWorldPos);
-      this.palmHandedness = handedness;
+  setWristButtonPose({ visible, worldPos }) {
+    this.wristButtonVisible = !!visible;
+    if (visible && worldPos) {
+      this.wristButtonWorldPos.copy(worldPos);
     }
   }
 
   /**
-   * Allows toggling/previewing the 3D Portrait Palm Card cleanly on Desktop too.
+   * Opens or closes the Portrait Card Menu in XR (triggered by pressing Wrist Button OR Controller A/B/X/Y).
    */
+  setXRMenuOpen(open, camera = null) {
+    const next = !!open;
+    if (this.xrMenuOpen === next) return this.xrMenuOpen;
+    this.xrMenuOpen = next;
+    if (next && camera) {
+      camera.getWorldPosition(this._tmpCamPos);
+      camera.getWorldDirection(this._tmpCamDir);
+      const horiz = this._tmpCamDir.clone();
+      horiz.y = 0;
+      if (horiz.lengthSq() < 0.001) horiz.set(0, 0, -1);
+      else horiz.normalize();
+
+      // Anchor comfortably at arm's length right in front of the viewer so both hands are free!
+      this.cardAnchorPos.copy(this._tmpCamPos).addScaledVector(horiz, 0.78);
+      this.cardAnchorPos.y = THREE.MathUtils.clamp(this._tmpCamPos.y - 0.10, 1.02, 1.56);
+      this.hasAnchored = false;
+    }
+    this._redrawWristButton();
+    return this.xrMenuOpen;
+  }
+
+  toggleXRMenu(camera = null) {
+    this.wristButtonPress = 1.0;
+    return this.setXRMenuOpen(!this.xrMenuOpen, camera);
+  }
+
   setDesktopPreviewOpen(open) {
     this.desktopPreviewOpen = !!open;
     if (open) {
-      this.hasPositioned = false;
+      this.hasAnchored = false;
     }
   }
 
@@ -532,20 +613,52 @@ export class SpatialControlBar {
   }
 
   getInteractiveMeshes() {
-    if (!this.group.visible || this.fade < 0.35) return [];
-    return this.buttons.map((b) => b.mesh);
+    const list = [];
+    if (this.group.visible && this.fade >= 0.35) {
+      list.push(...this.allHitButtons.map((b) => b.mesh));
+    }
+    if (this.wristGroup.visible) {
+      list.push(this.wristButtonMesh);
+    }
+    return list;
   }
 
   getRaycastTargets() {
-    if (!this.group.visible || this.fade < 0.35) return [];
-    return [...this.buttons.map((b) => b.mesh), this.cardMesh];
+    const list = [];
+    if (this.group.visible && this.fade >= 0.35) {
+      list.push(...this.allHitButtons.map((b) => b.mesh), this.cardMesh);
+    }
+    if (this.wristGroup.visible) {
+      list.push(this.wristButtonMesh);
+    }
+    return list;
   }
 
   triggerButton(buttonId) {
+    if (buttonId === 'close_menu') {
+      this.closeButtonDef.press = 1.0;
+      this.xrMenuOpen = false;
+      this.desktopPreviewOpen = false;
+      this._redrawWristButton();
+      this.callbacks.onMenuClosed?.();
+      return;
+    }
     const btn = this.buttons.find((b) => b.id === buttonId);
     if (!btn) return;
     btn.press = 1.0;
     this.callbacks.onAction?.(buttonId);
+  }
+
+  /**
+   * Checks if the opposite hand's fingertip is pressing the 3D Wrist Button!
+   */
+  checkWristButtonPoke(tipWorldPos) {
+    if (!this.wristGroup.visible) return false;
+    return tipWorldPos.distanceTo(this.wristButtonWorldPos) <= this.wristRadius * 1.68;
+  }
+
+  setWristButtonHover() {
+    this.wristButtonHover = 1.0;
   }
 
   checkFingertipPoke(tipWorldPos) {
@@ -553,7 +666,7 @@ export class SpatialControlBar {
     const localTip = tipWorldPos.clone();
     this.group.worldToLocal(localTip);
 
-    for (const btn of this.buttons) {
+    for (const btn of this.allHitButtons) {
       const dx = Math.abs(localTip.x - btn.x);
       const dy = Math.abs(localTip.y - btn.y);
       const dz = Math.abs(localTip.z - btn.baseZ);
@@ -565,98 +678,88 @@ export class SpatialControlBar {
   }
 
   setButtonHover(buttonId) {
-    const btn = this.buttons.find((b) => b.id === buttonId);
+    const btn = this.allHitButtons.find((b) => b.id === buttonId);
     if (btn) btn.hover = 1.0;
   }
 
   update(dt, camera, isInXR, elapsed = 0) {
-    const shouldShow = isInXR ? this.palmActive : this.desktopPreviewOpen;
-    this.isOpen = shouldShow;
-
-    const targetFade = shouldShow ? 1.0 : 0.0;
-    const speed = shouldShow ? 8.5 : 7.0;
-    this.fade = THREE.MathUtils.lerp(this.fade, targetFade, Math.min(1, dt * speed));
-
-    const visible = this.fade > 0.015;
-    this.group.visible = visible;
-    this.palmHaloGroup.visible = visible && isInXR && this.palmActive;
-    this.tetherLine.visible = visible && isInXR && this.palmActive;
-
-    if (!visible) {
-      this.hasPositioned = false;
-      return;
-    }
-
     camera.getWorldPosition(this._tmpCamPos);
     camera.getWorldDirection(this._tmpCamDir);
 
-    if (isInXR) {
-      // Float Portrait Card cleanly ABOVE and slightly inward from the open palm so
-      // the palm never blocks the buttons and your opposite hand can poke/point effortlessly!
-      this._tmpRight.crossVectors(this._tmpCamDir, this._tmpUp);
-      if (this._tmpRight.lengthSq() < 0.0001) this._tmpRight.set(1, 0, 0);
-      else this._tmpRight.normalize();
-
-      const inwardSign = this.palmHandedness === 'left' ? 1 : -1;
-      this.cardTargetPos
-        .copy(this.palmWorldPos)
-        .addScaledVector(this._tmpUp, 0.25)
-        .addScaledVector(this._tmpRight, inwardSign * 0.06);
-
-      // Keep comfortably within natural viewing height
-      this.cardTargetPos.y = THREE.MathUtils.clamp(this.cardTargetPos.y, 0.85, 1.92);
-
-      if (!this.hasPositioned) {
-        this.group.position.copy(this.cardTargetPos);
-        this.hasPositioned = true;
+    // 1. Update wearable 3D Wrist Button (visible in XR whenever a bare hand is tracked)
+    const showWrist = isInXR && this.wristButtonVisible;
+    this.wristGroup.visible = showWrist;
+    if (!showWrist) {
+      this.hasWristAnchored = false;
+    } else {
+      if (!this.hasWristAnchored) {
+        this.wristGroup.position.copy(this.wristButtonWorldPos);
+        this.hasWristAnchored = true;
       } else {
-        this.group.position.lerp(this.cardTargetPos, Math.min(1, dt * 9.5));
+        this.wristGroup.position.lerp(this.wristButtonWorldPos, Math.min(1, dt * 18.0));
+      }
+      this.wristGroup.lookAt(this._tmpCamPos);
+
+      const prevWristHov = this.wristButtonHover > 0.25;
+      this.wristButtonHover = THREE.MathUtils.lerp(this.wristButtonHover, 0, Math.min(1, dt * 8));
+      this.wristButtonPress = THREE.MathUtils.lerp(this.wristButtonPress, 0, Math.min(1, dt * 10));
+      if ((this.wristButtonHover > 0.25) !== prevWristHov) {
+        this._redrawWristButton();
       }
 
-      // Position glowing palm sensor halo right at the palm facing camera
-      this.palmHaloGroup.position.copy(this.palmWorldPos);
-      this.palmHaloGroup.lookAt(this._tmpCamPos);
-      const pulse = 1.0 + Math.sin(elapsed * 4.5) * 0.08;
-      this.palmOuterRing.scale.setScalar(pulse);
-      this.palmOuterMat.opacity = this.fade * 0.85;
-      this.palmInnerMat.opacity = this.fade * 0.72;
+      const pressScale = 1.0 - this.wristButtonPress * 0.14 + this.wristButtonHover * 0.08;
+      this.wristGroup.scale.setScalar(pressScale);
+      const pulse = 1.0 + Math.sin(elapsed * 3.2) * 0.06;
+      this.wristOuterRing.scale.setScalar(pulse);
+      this.wristRingMat.color.setHex(this.xrMenuOpen ? 0xffd793 : 0x7cc6ff);
+      this.wristRingMat.opacity = this.xrMenuOpen ? 0.88 : 0.65;
+    }
 
-      // Subtle luminous vertical tether linking the palm halo to the Portrait Card's bottom rim
-      const cardBottomWorld = new THREE.Vector3(0, -this.height / 2, 0);
-      this.group.localToWorld(cardBottomWorld);
-      const posAttr = this.tetherLine.geometry.attributes.position;
-      posAttr.setXYZ(0, this.palmWorldPos.x, this.palmWorldPos.y, this.palmWorldPos.z);
-      posAttr.setXYZ(1, cardBottomWorld.x, cardBottomWorld.y, cardBottomWorld.z);
-      posAttr.needsUpdate = true;
-      this.tetherMat.opacity = this.fade * 0.58;
+    // 2. Update floating Portrait Card Menu
+    const shouldShow = isInXR ? this.xrMenuOpen : this.desktopPreviewOpen;
+    this.isOpen = shouldShow;
+
+    const targetFade = shouldShow ? 1.0 : 0.0;
+    this.fade = THREE.MathUtils.lerp(this.fade, targetFade, Math.min(1, dt * 8.0));
+
+    const visible = this.fade > 0.015;
+    this.group.visible = visible;
+    if (!visible) {
+      this.hasAnchored = false;
+      return;
+    }
+
+    if (isInXR) {
+      if (!this.hasAnchored) {
+        this.group.position.copy(this.cardAnchorPos);
+        this.hasAnchored = true;
+      } else {
+        this.group.position.lerp(this.cardAnchorPos, Math.min(1, dt * 8.0));
+      }
+      this.group.position.y += Math.sin(elapsed * 1.4) * 0.0003;
     } else {
-      // Desktop preview: float Portrait Card cleanly to the right side of the Solar System
+      // Desktop preview: float cleanly to the right side of the Solar System
       this._tmpRight.crossVectors(this._tmpCamDir, this._tmpUp).normalize();
-      this.cardTargetPos
-        .copy(this._tmpCamPos)
+      const target = this._tmpCamPos
+        .clone()
         .addScaledVector(this._tmpCamDir, 1.05)
         .addScaledVector(this._tmpRight, 0.42);
-      if (!this.hasPositioned) {
-        this.group.position.copy(this.cardTargetPos);
-        this.hasPositioned = true;
+      if (!this.hasAnchored) {
+        this.group.position.copy(target);
+        this.hasAnchored = true;
       } else {
-        this.group.position.lerp(this.cardTargetPos, Math.min(1, dt * 8.0));
+        this.group.position.lerp(target, Math.min(1, dt * 8.0));
       }
     }
 
     this.group.lookAt(this._tmpCamPos);
 
-    // Subtle pop-in scale animation when opening from the palm
-    const popScale = 0.84 + 0.16 * this.fade;
+    const popScale = 0.86 + 0.14 * this.fade;
     this.group.scale.setScalar(popScale);
-
     this.cardMat.opacity = this.fade;
-    this.backGlowMesh.visible = false;
-    this.topRim.visible = false;
-    this.botRim.visible = false;
 
     let needsRedraw = false;
-    for (const btn of this.buttons) {
+    for (const btn of this.allHitButtons) {
       const prevHov = btn.hover > 0.25;
       btn.hover = THREE.MathUtils.lerp(btn.hover, 0, Math.min(1, dt * 8));
       btn.press = THREE.MathUtils.lerp(btn.press, 0, Math.min(1, dt * 10));

@@ -97,6 +97,10 @@ class MixedRealitySolarApp {
 
     this.spatialDock = new SpatialControlBar(this.scene, {
       onAction: (actionId) => this._handleControlAction(actionId),
+      onMenuClosed: () => {
+        this.ui.btnPalmCard.classList.remove('is-tutorial-open');
+        this.showToast('QUICK MENU CLOSED');
+      },
     });
 
     this.spatialTutorial = new SpatialTutorialPanel(this.scene, {
@@ -312,8 +316,8 @@ class MixedRealitySolarApp {
       this.ui.btnPalmCard.classList.toggle('is-tutorial-open', open);
       this.showToast(
         open
-          ? '3D PORTRAIT PALM CARD OPEN · IN QUEST 3, LOOK AT YOUR PALM TO SHOW IT'
-          : 'PALM CARD HIDDEN'
+          ? '3D PORTRAIT MENU CARD OPEN · IN QUEST 3, PRESS YOUR WRIST BUTTON OR A/B/X/Y'
+          : 'MENU CARD HIDDEN'
       );
     });
 
@@ -815,6 +819,8 @@ class MixedRealitySolarApp {
         this.isInXR = false;
         document.body.classList.remove('in-xr');
         this.desktopControls.enabled = !this.splashVisible;
+        this.spatialDock.setXRMenuOpen(false);
+        this.spatialDock.setWristButtonPose({ visible: false });
         this.cosmos.setXRMode(this.roomPreviewEnabled);
         this.ui.btnEnterMR.textContent = this.arSupported ? 'Enter Mixed Reality' : 'Enter WebXR';
         this._syncTutorialUI();

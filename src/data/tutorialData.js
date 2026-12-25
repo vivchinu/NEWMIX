@@ -1,7 +1,7 @@
 import tutZoomImg from '../assets/tutorial/tut_zoom.jpg';
 import tutThrowImg from '../assets/tutorial/tut_throw.jpg';
 import tutRaycastImg from '../assets/tutorial/tut_raycast.jpg';
-import tutLockResizeImg from '../assets/tutorial/tut_lock_resize.jpg';
+import tutWristMenuImg from '../assets/tutorial/tut_wrist_menu.jpg';
 
 /**
  * Simple, high-clarity visual tutorial steps.
@@ -41,10 +41,10 @@ export const TUTORIAL_STEPS = [
   {
     id: 'lock_pause',
     number: 4,
-    title: 'Palm Menu: Lock, Pause & Tutorial',
-    image: tutLockResizeImg,
+    title: 'Quick Menu: Wrist & Controller',
+    image: tutWristMenuImg,
     instruction:
-      'Turn your open palm toward your face (or press A/B/X/Y on controllers) to open the Portrait Card Menu for Area Lock, Pause, Fade, Tutorial, and Reset.',
+      'Hands: press the glowing MENU button on your wrist to open or close the Quick Controls card. Controllers: press A, B, X, or Y to toggle it.',
     accentHex: '#f4b860',
   },
 ];

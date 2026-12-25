@@ -98,17 +98,9 @@ export class HandTrackingManager {
       prevMid: new THREE.Vector3(),
     };
 
-    // Palm-facing-camera Portrait Card Menu recognition state (Hands + Controllers!)
-    this.palmMenuState = {
-      active: false,
-      handIndex: -1,
-      controllerIndex: -1,
-      pinnedByController: false,
-      holdTimer: 0,
-      palmPos: new THREE.Vector3(),
-      handedness: 'left',
-      prevMenuBtnPressed: [false, false],
-    };
+    // Wearable 3D Wrist Button & Quest Controller A/B/X/Y Menu toggle state (no palm gesture!)
+    this.wristAnchorHandIndex = -1;
+    this.prevMenuBtnPressed = [false, false];
 
     this.lastLockHintAt = 0;
     this._buildZoomVisuals();
@@ -512,6 +504,11 @@ export class HandTrackingManager {
     h.consumedPinchForUI = true;
 
     const { kind, buttonId } = h.rayHitButton;
+    if (kind === 'wristButton') {
+      this.spatialDock.toggleXRMenu(this.camera);
+      this.audio.playButtonClick();
+      return true;
+    }
     if (kind === 'tutorialButton' && this.spatialTutorial) {
       this.spatialTutorial.triggerButton(buttonId);
       this.audio.playButtonClick();
@@ -566,9 +563,8 @@ export class HandTrackingManager {
   }
 
   /**
-   * Raycasts each tracked hand against the 3D Tutorial Panel, 3D Info Panel, and 3D Control Dock from up to 8m away.
-   * Displays a crisp laser pointer + surface cursor reticle and lets users pinch-to-click
-   * NEXT, SKIP, CLOSE, RETURN, SCIENCE, OVERVIEW, SIZE +, SIZE -, PHOTO, LOCK, PAUSE, etc. from far away!
+   * Raycasts each tracked hand against the 3D Tutorial Panel, 3D Info Panel, Portrait Card Menu,
+   * and the wearable 3D Wrist Button from up to 8m away.
    */
   _processHandRaycasting() {
     const uiTargets = [
@@ -583,11 +579,10 @@ export class HandTrackingManager {
       h.rayOverUI = false;
       h.rayHitButton = null;
 
-      // Don't display UI pointer ray while holding up the Palm Menu, holding a planet, moving system, or zooming
+      // Don't display UI pointer ray while actively holding a planet, moving system, or zooming
       if (
         !h.tracked ||
         !uiTargets.length ||
-        h.isShowingPalmMenu ||
         h.grabMode !== 'none' ||
         h.isMiddlePinching ||
         this.twoHandZoom.active
@@ -606,7 +601,10 @@ export class HandTrackingManager {
       this.raycaster.ray.origin.copy(this._rayOrigin);
       this.raycaster.ray.direction.copy(this._rayDir);
 
-      const hits = this.raycaster.intersectObjects(uiTargets, false);
+      // Ignore wrist button on its own anchor hand so only the opposite hand targets it
+      const hits = this.raycaster
+        .intersectObjects(uiTargets, false)
+        .filter((hit) => !(hit.object.userData?.kind === 'wristButton' && h.index === this.wristAnchorHandIndex));
       if (!hits.length) {
         h.handRayLine.visible = false;
         h.handCursorGroup.visible = false;
@@ -616,6 +614,7 @@ export class HandTrackingManager {
       // Prefer a button hit if ray intersects both a button plane and the backing glass at similar depth
       const btnHit = hits.find(
         (hit) =>
+          hit.object.userData?.kind === 'wristButton' ||
           hit.object.userData?.kind === 'tutorialButton' ||
           hit.object.userData?.kind === 'panelButton' ||
           hit.object.userData?.kind === 'dockButton'
@@ -641,7 +640,9 @@ export class HandTrackingManager {
       if (btnHit) {
         const { kind, buttonId } = btnHit.object.userData;
         h.rayHitButton = { kind, buttonId };
-        if (kind === 'tutorialButton' && this.spatialTutorial) {
+        if (kind === 'wristButton') {
+          this.spatialDock.setWristButtonHover();
+        } else if (kind === 'tutorialButton' && this.spatialTutorial) {
           this.spatialTutorial.setButtonHover(buttonId);
         } else if (kind === 'panelButton') {
           this.hologramPanel.setButtonHover(buttonId);
@@ -748,6 +749,7 @@ export class HandTrackingManager {
     if (!hits.length) return;
     const btnHit = hits.find(
       (h) =>
+        h.object.userData?.kind === 'wristButton' ||
         h.object.userData?.kind === 'tutorialButton' ||
         h.object.userData?.kind === 'panelButton' ||
         h.object.userData?.kind === 'dockButton'
@@ -755,7 +757,10 @@ export class HandTrackingManager {
     const hitObj = (btnHit || hits[0]).object;
     const { kind, buttonId, bodyId } = hitObj.userData || {};
 
-    if (kind === 'tutorialButton' && this.spatialTutorial) {
+    if (kind === 'wristButton') {
+      this.spatialDock.toggleXRMenu(this.camera);
+      this.audio.playButtonClick();
+    } else if (kind === 'tutorialButton' && this.spatialTutorial) {
       this.spatialTutorial.triggerButton(buttonId);
       this.audio.playButtonClick();
     } else if (kind === 'panelButton') {
@@ -1089,15 +1094,13 @@ export class HandTrackingManager {
     if (!isInXR) {
       this.zoomBeam.visible = false;
       this.scaleSprite.visible = false;
-      this.palmMenuState.active = false;
-      this.palmMenuState.pinnedByController = false;
-      this.palmMenuState.holdTimer = 0;
-      this.spatialDock.setPalmPose({ active: false });
+      this.wristAnchorHandIndex = -1;
+      this.spatialDock.setWristButtonPose({ visible: false });
+      this.spatialDock.setXRMenuOpen(false);
       for (const h of this.hands) {
         h.visGroup.visible = false;
         h.handRayLine.visible = false;
         h.handCursorGroup.visible = false;
-        h.isShowingPalmMenu = false;
       }
       for (const c of this.controllers) {
         c.rayLine.visible = false;
@@ -1114,16 +1117,16 @@ export class HandTrackingManager {
     // 1. Two-hand middle-pinch zoom (hands)
     this._processTwoHandMiddlePinchZoom();
 
-    // 2. Palm-Up Gesture & Controller Menu Detection -> summons Portrait Card Menu when looking at palm!
-    this._processPalmMenuGesture(dt);
+    // 2. Wearable 3D Wrist Menu Button (hands) + Controller A/B/X/Y Menu Toggle (no palm gesture!)
+    this._processWristButtonAndControllerMenu();
 
-    // 3. Far-distance Hand Raycasting against 3D Tutorial, Info Panel & Portrait Palm Menu
+    // 3. Far-distance Hand Raycasting against 3D Tutorial, Info Panel, Portrait Menu Card & Wrist Button
     this._processHandRaycasting();
 
     // 4. Planet & Solar System Grabs (hands)
     this._processGrabs();
 
-    // 5. Close-range direct fingertip pokes (hands)
+    // 5. Close-range direct fingertip pokes (including pressing the 3D Wrist Button with your other hand!)
     this._processPokes();
 
     // 6. Full Quest Touch Plus Controller parity (side grip = grab/throw/two-grip zoom, trigger = raycast UI / select)
@@ -1131,222 +1134,55 @@ export class HandTrackingManager {
   }
 
   /**
-   * Detects the "Looking at My Palm" open-hand gesture (left OR right hand) AND Quest controller
-   * wrist-turn / A-B-X-Y button toggle to summon the sleek 3D Portrait Card Menu.
+   * Positions the wearable 3D Wrist Menu Button cleanly on the user's tracked wrist (left preferred,
+   * right fallback) so pressing it opens/closes the Portrait Card Menu — and keeps Quest Controller
+   * A / B / X / Y button toggling with zero palm-gesture auto-triggers.
    */
-  _processPalmMenuGesture(dt) {
-    const state = this.palmMenuState;
+  _processWristButtonAndControllerMenu() {
     this.camera.getWorldPosition(this._camPos);
-    this.camera.getWorldDirection(this._camFwd);
 
-    for (const h of this.hands) {
-      h.isShowingPalmMenu = false;
-    }
+    // A. Anchor the wearable 3D Wrist Button on the user's tracked wrist (prefer left wrist like a watch)
+    const leftTracked = this.hands.find((h) => h.tracked && h.handedness === 'left');
+    const anyTracked = leftTracked || this.hands.find((h) => h.tracked);
 
-    // Suppress palm menu while actively two-hand or two-controller zooming
-    if (this.twoHandZoom.active || this.twoControllerZoom.active) {
-      state.active = false;
-      state.holdTimer = 0;
-      this.spatialDock.setPalmPose({ active: false });
-      return;
-    }
-
-    // A. Bare-hand Palm-Facing-Camera recognition (checks previous anchor hand first to prevent swapping)
-    const handOrder =
-      state.handIndex === 1 ? [this.hands[1], this.hands[0]] : [this.hands[0], this.hands[1]];
-    let detectedHand = null;
-
-    for (const h of handOrder) {
-      if (
-        !h ||
-        !h.tracked ||
-        h.grabMode !== 'none' ||
-        h.isFistGrabbing ||
-        h.isIndexPinching ||
-        h.isMiddlePinching
-      ) {
-        continue;
-      }
-
-      const joints = h.xrHand.joints;
-      const wrist = joints?.['wrist'];
-      const idxBase = joints?.['index-finger-proximal']?.visible
-        ? joints['index-finger-proximal']
-        : joints?.['index-finger-metacarpal'];
-      const pnkBase = joints?.['pinky-finger-proximal']?.visible
-        ? joints['pinky-finger-proximal']
-        : joints?.['pinky-finger-metacarpal'];
-      const midBase = joints?.['middle-finger-proximal']?.visible
-        ? joints['middle-finger-proximal']
-        : joints?.['middle-finger-metacarpal'];
-
-      if (!wrist?.visible || !idxBase?.visible || !pnkBase?.visible || !midBase?.visible) {
-        continue;
-      }
-
-      wrist.getWorldPosition(this._vA);     // wrist
-      idxBase.getWorldPosition(this._vB);   // index knuckle
-      pnkBase.getWorldPosition(this._vC);   // pinky knuckle
-      midBase.getWorldPosition(this._vD);   // middle knuckle
-
-      // Center of the open palm
-      const palmCenter = this._vE.copy(this._vA).add(this._vD).multiplyScalar(0.5);
-
-      // Verify comfortable viewing distance (0.18m .. 0.95m) & gaze toward palm
-      const toPalm = this._rayDir.subVectors(palmCenter, this._camPos);
-      const dist = toPalm.length();
-      if (dist < 0.18 || dist > 0.95) continue;
-      toPalm.divideScalar(dist);
-
-      const gazeDot = this._camFwd.dot(toPalm);
-      const wasActiveHand = state.active && state.handIndex === h.index;
-      if (gazeDot < (wasActiveHand ? 0.42 : 0.52)) continue;
-
-      // Compute anatomically verified outward palm normal via right-hand cross product:
-      //  Left hand:  (index - wrist) × (pinky - wrist) points OUT of palm
-      //  Right hand: (pinky - wrist) × (index - wrist) points OUT of palm
-      this._vB.sub(this._vA); // vIndex
-      this._vC.sub(this._vA); // vPinky
-      const palmNormal = this._rayOrigin;
-      if (h.handedness === 'right') {
-        palmNormal.crossVectors(this._vC, this._vB);
+    if (anyTracked && !this.twoHandZoom.active) {
+      this.wristAnchorHandIndex = anyTracked.index;
+      // Float the watch-style MENU button 3.8cm above & slightly toward viewer from the wrist bone
+      this._vA.copy(anyTracked.wristPos);
+      this._vB.subVectors(this._camPos, this._vA);
+      if (this._vB.lengthSq() > 0.0001) {
+        this._vB.normalize();
       } else {
-        palmNormal.crossVectors(this._vB, this._vC);
+        this._vB.set(0, 0, 1);
       }
-      if (palmNormal.lengthSq() < 1e-7) continue;
-      palmNormal.normalize();
+      this._vA.y += 0.042;
+      this._vA.addScaledVector(this._vB, 0.022);
 
-      // Palm facing camera check (toCam = -toPalm) with smooth hysteresis
-      const palmFacingDot = -palmNormal.dot(toPalm);
-      const minFacingDot = wasActiveHand ? 0.38 : 0.60;
-      if (palmFacingDot < minFacingDot) continue;
-
-      // Open fingers check so curled fists never accidentally open the menu
-      const avgSpread =
-        (h.indexTip.distanceTo(palmCenter) + h.middleTip.distanceTo(palmCenter)) * 0.5;
-      if (avgSpread < 0.068) continue;
-
-      detectedHand = h;
-      state.palmPos.copy(palmCenter);
-      state.handedness = h.handedness || 'left';
-      break;
-    }
-
-    if (detectedHand) {
-      if (!state.active) {
-        this.audio.playButtonClick();
-      }
-      state.active = true;
-      state.handIndex = detectedHand.index;
-      state.controllerIndex = -1;
-      state.pinnedByController = false;
-      state.holdTimer = 0.45;
-      detectedHand.isShowingPalmMenu = true;
-      this.spatialDock.setPalmPose({
-        active: true,
-        palmWorldPos: state.palmPos,
-        handedness: state.handedness,
+      this.spatialDock.setWristButtonPose({
+        visible: true,
+        worldPos: this._vA,
       });
-      return;
+    } else {
+      this.wristAnchorHandIndex = -1;
+      this.spatialDock.setWristButtonPose({ visible: false });
     }
 
-    // B. Quest Touch Plus Controller parity: Face button (A/B/X/Y) toggle OR controller face turned toward eyes!
-    let ctrlDetected = null;
+    // B. Quest Touch Plus Controller face button toggle (A / B / X / Y) -> opens/closes Portrait Card Menu
     for (const c of this.controllers) {
-      if (!c.isGamepadController) continue;
+      if (!c.isGamepadController) {
+        this.prevMenuBtnPressed[c.index] = false;
+        continue;
+      }
       const gp = c.inputSource?.gamepad;
       const menuPressed = !!(gp?.buttons?.[4]?.pressed || gp?.buttons?.[5]?.pressed);
-      const wasPressed = state.prevMenuBtnPressed[c.index];
-      state.prevMenuBtnPressed[c.index] = menuPressed;
+      const wasPressed = this.prevMenuBtnPressed[c.index];
+      this.prevMenuBtnPressed[c.index] = menuPressed;
 
-      // Rising edge of A/X or B/Y toggles the Portrait Card Menu cleanly!
       if (menuPressed && !wasPressed) {
-        if (state.pinnedByController && state.controllerIndex === c.index) {
-          state.pinnedByController = false;
-          state.active = false;
-          state.holdTimer = 0;
-          this.audio.playButtonClick();
-        } else {
-          state.pinnedByController = true;
-          state.controllerIndex = c.index;
-          state.handIndex = -1;
-          c.controller.updateMatrixWorld(true);
-          c.controller.getWorldPosition(state.palmPos);
-          state.handedness = c.inputSource?.handedness || (c.index === 0 ? 'left' : 'right');
-          this.audio.playButtonClick();
-        }
-      }
-
-      // Wrist-turn palm-check gesture with controller (thumbstick/button face +Y turned directly toward camera)
-      if (!state.pinnedByController && !c.squeezing && c.grabMode === 'none') {
-        c.controller.updateMatrixWorld(true);
-        c.controller.getWorldPosition(this._vA);
-        const toCtrl = this._vB.subVectors(this._vA, this._camPos);
-        const d = toCtrl.length();
-        if (d >= 0.18 && d <= 0.85) {
-          toCtrl.divideScalar(d);
-          const gazeDot = this._camFwd.dot(toCtrl);
-          this.tempMatrix.identity().extractRotation(c.controller.matrixWorld);
-          const ctrlFaceUp = this._vC.set(0, 1, 0).applyMatrix4(this.tempMatrix).normalize();
-          const faceDot = -ctrlFaceUp.dot(toCtrl);
-          if (gazeDot > 0.56 && faceDot > 0.74) {
-            ctrlDetected = c;
-            state.palmPos.copy(this._vA);
-            state.handedness = c.inputSource?.handedness || (c.index === 0 ? 'left' : 'right');
-          }
-        }
+        this.spatialDock.toggleXRMenu(this.camera);
+        this.audio.playButtonClick();
       }
     }
-
-    if (state.pinnedByController) {
-      const pinnedCtrl = this.controllers[state.controllerIndex];
-      if (pinnedCtrl?.isGamepadController) {
-        pinnedCtrl.controller.updateMatrixWorld(true);
-        pinnedCtrl.controller.getWorldPosition(state.palmPos);
-        state.active = true;
-        this.spatialDock.setPalmPose({
-          active: true,
-          palmWorldPos: state.palmPos,
-          handedness: state.handedness,
-        });
-        return;
-      }
-      state.pinnedByController = false;
-    }
-
-    if (ctrlDetected) {
-      state.active = true;
-      state.controllerIndex = ctrlDetected.index;
-      state.handIndex = -1;
-      state.holdTimer = 0.40;
-      this.spatialDock.setPalmPose({
-        active: true,
-        palmWorldPos: state.palmPos,
-        handedness: state.handedness,
-      });
-      return;
-    }
-
-    // C. Smooth linger grace period so the Portrait Card stays rock-steady while opposite hand taps a button
-    if (state.holdTimer > 0) {
-      state.holdTimer = Math.max(0, state.holdTimer - dt);
-      if (state.holdTimer > 0) {
-        if (state.handIndex >= 0 && this.hands[state.handIndex]) {
-          this.hands[state.handIndex].isShowingPalmMenu = true;
-        }
-        this.spatialDock.setPalmPose({
-          active: true,
-          palmWorldPos: state.palmPos,
-          handedness: state.handedness,
-        });
-        return;
-      }
-    }
-
-    state.active = false;
-    state.handIndex = -1;
-    state.controllerIndex = -1;
-    this.spatialDock.setPalmPose({ active: false });
   }
 
   _processTwoHandMiddlePinchZoom() {
@@ -1541,7 +1377,6 @@ export class HandTrackingManager {
     for (const h of this.hands) {
       if (
         !h.tracked ||
-        h.isShowingPalmMenu ||
         h.isMiddlePinching ||
         h.isIndexPinching ||
         h.isFistGrabbing ||
@@ -1552,7 +1387,20 @@ export class HandTrackingManager {
 
       const tip = h.indexTip;
 
-      // 0. Direct close-range poke on 3D Spatial Tutorial buttons
+      // 0a. Direct opposite-hand fingertip press on wearable 3D Wrist Menu Button
+      if (h.index !== this.wristAnchorHandIndex && this.spatialDock.checkWristButtonPoke(tip)) {
+        this.spatialDock.setWristButtonHover();
+        const key = 'wrist:menu';
+        if (now - h.lastPokeTime > 520 && h.lastPokedKey !== key) {
+          h.lastPokeTime = now;
+          h.lastPokedKey = key;
+          this.spatialDock.toggleXRMenu(this.camera);
+          this.audio.playButtonClick();
+        }
+        continue;
+      }
+
+      // 0b. Direct close-range poke on 3D Spatial Tutorial buttons
       const tutBtn = this.spatialTutorial?.checkFingertipPoke(tip);
       if (tutBtn) {
         this.spatialTutorial.setButtonHover(tutBtn);
@@ -1720,7 +1568,8 @@ export class HandTrackingManager {
             (h) =>
               h.object.userData?.kind === 'tutorialButton' ||
               h.object.userData?.kind === 'panelButton' ||
-              h.object.userData?.kind === 'dockButton'
+              h.object.userData?.kind === 'dockButton' ||
+              h.object.userData?.kind === 'wristButton'
           );
           const primaryHit = btnHit || hits[0];
           const u = primaryHit.object.userData;
@@ -1740,6 +1589,7 @@ export class HandTrackingManager {
             u?.kind === 'tutorialButton' ||
             u?.kind === 'panelButton' ||
             u?.kind === 'dockButton' ||
+            u?.kind === 'wristButton' ||
             u?.kind === 'axis' ||
             u?.kind === 'planet';
 
@@ -1749,6 +1599,8 @@ export class HandTrackingManager {
             this.hologramPanel.setButtonHover(u.buttonId);
           } else if (u?.kind === 'dockButton') {
             this.spatialDock.setButtonHover(u.buttonId);
+          } else if (u?.kind === 'wristButton') {
+            this.spatialDock.setWristButtonHover();
           } else if (u?.kind === 'axis') {
             const r = this.solarSystem.getBodyById(u.bodyId);
             if (r) r.axisHoverLevel = 1.0;
