@@ -41,10 +41,10 @@ export const TUTORIAL_STEPS = [
   {
     id: 'lock_pause',
     number: 4,
-    title: 'Move, Lock & Resize Planets',
+    title: 'Palm Menu: Lock, Pause & Tutorial',
     image: tutLockResizeImg,
     instruction:
-      'Grab open space (hand or side grip) to move the Solar System — tap Unlock anytime. Tap Pause, select any planet, and tap Size + / − to resize it.',
+      'Turn your open palm toward your face (or press A/B/X/Y on controllers) to open the Portrait Card Menu for Area Lock, Pause, Fade, Tutorial, and Reset.',
     accentHex: '#f4b860',
   },
 ];

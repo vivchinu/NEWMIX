@@ -17,6 +17,7 @@ export class DesktopController {
     this.camera = camera;
     this.solarSystem = solarSystem;
     this.hologramPanel = hologramPanel;
+    this.spatialDock = null;
     this.audio = audio;
     this.callbacks = callbacks;
 
@@ -44,6 +45,10 @@ export class DesktopController {
     this._applyCamera(1.0);
   }
 
+  setSpatialDock(dock) {
+    this.spatialDock = dock;
+  }
+
   _bindEvents() {
     this._onPointerDown = this._handlePointerDown.bind(this);
     this._onPointerMove = this._handlePointerMove.bind(this);
@@ -66,11 +71,16 @@ export class DesktopController {
 
   _raycastInteractive() {
     this.raycaster.setFromCamera(this.ndc, this.camera);
-    const panelTargets = this.hologramPanel.getRaycastTargets();
-    if (panelTargets.length) {
-      const pHits = this.raycaster.intersectObjects(panelTargets, false);
+    const uiTargets = [
+      ...(this.spatialDock ? this.spatialDock.getRaycastTargets() : []),
+      ...this.hologramPanel.getRaycastTargets(),
+    ];
+    if (uiTargets.length) {
+      const pHits = this.raycaster.intersectObjects(uiTargets, false);
       if (pHits.length) {
-        const btnHit = pHits.find((h) => h.object.userData?.kind === 'panelButton');
+        const btnHit = pHits.find(
+          (h) => h.object.userData?.kind === 'dockButton' || h.object.userData?.kind === 'panelButton'
+        );
         return btnHit || pHits[0];
       }
     }
@@ -131,15 +141,21 @@ export class DesktopController {
 
     const hit = this._raycastInteractive();
 
-    // Check 3D Info Panel button click first (works from any distance!)
+    // Check 3D Portrait Palm Menu Card button click
+    if (hit && hit.object.userData?.kind === 'dockButton' && this.spatialDock) {
+      this.spatialDock.triggerButton(hit.object.userData.buttonId);
+      this.audio.playButtonClick();
+      return;
+    }
+
+    // Check 3D Info Panel button click (works from any distance!)
     if (hit && hit.object.userData?.kind === 'panelButton') {
       this.hologramPanel.triggerButton(hit.object.userData.buttonId);
       this.audio.playButtonClick();
       this.callbacks.onPanelButtonUsed?.(hit.object.userData.buttonId);
       return;
     }
-    if (hit && hit.object.userData?.kind === 'panelBody') {
-      // Allow orbiting camera cleanly if dragging over glass, never grab planet behind it
+    if (hit && (hit.object.userData?.kind === 'panelBody' || hit.object.userData?.kind === 'dockBody')) {
       if (e.button === 0) this.mode = 'orbit';
       return;
     }
@@ -267,7 +283,10 @@ export class DesktopController {
     const hit = this._raycastInteractive();
     if (hit) {
       const u = hit.object.userData;
-      if (u?.kind === 'panelButton') {
+      if (u?.kind === 'dockButton' && this.spatialDock) {
+        this.spatialDock.setButtonHover(u.buttonId);
+        this.domElement.style.cursor = 'pointer';
+      } else if (u?.kind === 'panelButton') {
         this.hologramPanel.setButtonHover(u.buttonId);
         this.domElement.style.cursor = 'pointer';
       } else if (u?.kind === 'axis') {

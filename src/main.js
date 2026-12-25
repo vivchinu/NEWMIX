@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import './styles/main.css';
-import { CELESTIAL_BODIES } from './data/planetsData.js';
 import {
   TUTORIAL_STEPS,
   hasCompletedTutorialBefore,
@@ -91,7 +90,6 @@ class MixedRealitySolarApp {
       onClose: (closedId) => {
         this.solarSystem.returnStuckPlanet(closedId);
         this.solarSystem.setFocusedBody(null);
-        this._highlightPlanetPill(this.solarSystem.orbitsPaused ? this.solarSystem.selectedBodyId : null);
         this.showToast('PANEL CLOSED · PLANET RETURNED TO ORBIT');
       },
     });
@@ -167,6 +165,7 @@ class MixedRealitySolarApp {
         onStatus: (msg) => this.showToast(msg),
       }
     );
+    this.desktopControls.setSpatialDock(this.spatialDock);
     // Keep desktop orbit paused cleanly while Splash Screen is visible
     this.desktopControls.enabled = false;
   }
@@ -182,7 +181,7 @@ class MixedRealitySolarApp {
       splashXrDot: document.getElementById('splash-xr-dot'),
       splashDoneTag: document.getElementById('splash-done-tag'),
 
-      // Top HUD & Control Capsule
+      // Top HUD & Control Capsule (no bottom dock)
       btnEnterMR: document.getElementById('btn-enter-mr'),
       btnLock: document.getElementById('btn-lock'),
       btnPause: document.getElementById('btn-pause'),
@@ -192,6 +191,7 @@ class MixedRealitySolarApp {
       btnAudio: document.getElementById('btn-audio'),
       btnReset: document.getElementById('btn-reset'),
       btnTutorial: document.getElementById('btn-tutorial'),
+      btnPalmCard: document.getElementById('btn-palm-card'),
 
       // Simple Big-Image Tutorial Card
       tutorialCoach: document.getElementById('tutorial-coach'),
@@ -205,15 +205,6 @@ class MixedRealitySolarApp {
       btnTutSkip: document.getElementById('btn-tut-skip'),
       btnTutNext: document.getElementById('btn-tut-next'),
 
-      // Bottom Planet Dock & Paused Size Controls
-      planetDock: document.getElementById('planet-dock'),
-      planetSizeBar: document.getElementById('planet-size-bar'),
-      sizeBarPlanet: document.getElementById('size-bar-planet'),
-      sizeBarValue: document.getElementById('size-bar-value'),
-      sizeSlider: document.getElementById('planet-size-slider'),
-      btnPlanetSmaller: document.getElementById('btn-planet-smaller'),
-      btnPlanetLarger: document.getElementById('btn-planet-larger'),
-      btnPlanetSizeReset: document.getElementById('btn-planet-size-reset'),
       capabilityLabel: document.getElementById('xr-capability-label'),
       scaleReadout: document.getElementById('scale-readout'),
       toast: document.getElementById('status-toast'),
@@ -250,19 +241,15 @@ class MixedRealitySolarApp {
     this.ui.btnSplashSkip.addEventListener('click', () => {
       if (this.arSupported || this.vrSupported) {
         if (this.alreadyCompletedTutorial) {
-          // Returning Quest 3 user explicitly wants to replay the 3D MR tutorial
           this._dismissSplash({ startTutorial: true, enterMR: true });
         } else {
-          // First-time Quest 3 user skips tutorial straight into Mixed Reality
           this.alreadyCompletedTutorial = true;
           markTutorialCompleted();
           this._dismissSplash({ startTutorial: false, enterMR: true });
         }
       } else if (this.alreadyCompletedTutorial) {
-        // Returning desktop user clicked "Replay Tutorial"
         this._dismissSplash({ startTutorial: true, enterMR: false });
       } else {
-        // Skip Tutorial immediately and enter cleanly on desktop
         this.alreadyCompletedTutorial = true;
         markTutorialCompleted();
         this._dismissSplash({ startTutorial: false, enterMR: false });
@@ -276,7 +263,7 @@ class MixedRealitySolarApp {
       });
     });
 
-    // Interactive Tutorial Coach buttons
+    // Tutorial Coach buttons
     this.ui.btnTutPrev.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.playButtonClick();
@@ -298,42 +285,6 @@ class MixedRealitySolarApp {
       this.skipTutorial();
     });
 
-    // Populate planet selector pills (clicking selects planet ONLY; Throw button simulates throw on desktop!)
-    this.planetPills = new Map();
-    for (const body of CELESTIAL_BODIES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'planet-pill';
-      btn.dataset.bodyId = body.id;
-      btn.innerHTML = `<span class="planet-swatch" style="background:${body.accentHex}"></span>${body.name}`;
-      btn.addEventListener('click', () => {
-        this.audio.unlock();
-        this.selectPlanetOnlyById(body.id);
-      });
-      this.ui.planetDock.appendChild(btn);
-      this.planetPills.set(body.id, btn);
-    }
-
-    // Desktop quick "Throw Selected" button for testing throw-to-open even without a mouse flick
-    this.btnThrowSelected = document.createElement('button');
-    this.btnThrowSelected.id = 'btn-throw-selected';
-    this.btnThrowSelected.type = 'button';
-    this.btnThrowSelected.className = 'planet-pill is-throw-cta';
-    this.btnThrowSelected.title = 'Throw the selected planet to stick on the left and open its NASA Info Panel';
-    this.btnThrowSelected.textContent = 'Throw →';
-    this.btnThrowSelected.addEventListener('click', () => {
-      this.audio.unlock();
-      const targetId =
-        this.solarSystem.selectedBodyId && this.solarSystem.selectedBodyId !== 'sun'
-          ? this.solarSystem.selectedBodyId
-          : 'saturn';
-      const camDir = new THREE.Vector3();
-      this.camera.getWorldDirection(camDir);
-      const throwVel = camDir.multiplyScalar(1.25);
-      this.throwPlanetById(targetId, throwVel);
-    });
-    this.ui.planetDock.appendChild(this.btnThrowSelected);
-
     this.ui.btnEnterMR.addEventListener('click', () => {
       this.audio.unlock();
       if (this.xrSession) {
@@ -354,33 +305,16 @@ class MixedRealitySolarApp {
     this.ui.btnTutorial.addEventListener('click', () => this._handleControlAction('tutorial'));
     this.ui.btnRoom.addEventListener('click', () => this._toggleRoomPreview());
 
-    // Paused per-planet size controls
-    this.ui.sizeSlider.addEventListener('input', (e) => {
+    this.ui.btnPalmCard.addEventListener('click', () => {
       this.audio.unlock();
-      const val = parseFloat(e.target.value);
-      const sel = this.solarSystem.getSelectedBody();
-      if (!sel || !this.solarSystem.orbitsPaused) return;
-      this.solarSystem.setPlanetScale(sel.id, val);
-      this._syncPlanetSizeBar();
-      this.hologramPanel.refreshDisplay();
-      this._markTutorialGestureCompleted('lock_pause');
-    });
-
-    this.ui.btnPlanetSmaller.addEventListener('click', () => {
-      this.audio.unlock();
-      this._handleControlAction('size_down');
-    });
-    this.ui.btnPlanetLarger.addEventListener('click', () => {
-      this.audio.unlock();
-      this._handleControlAction('size_up');
-    });
-    this.ui.btnPlanetSizeReset.addEventListener('click', () => {
-      this.audio.unlock();
-      this.solarSystem.resetAllPlanetSizes();
       this.audio.playButtonClick();
-      this._syncPlanetSizeBar();
-      this.hologramPanel.refreshDisplay();
-      this.showToast('ALL PLANET SIZES RESET TO 1.00×');
+      const open = this.spatialDock.toggleDesktopPreview();
+      this.ui.btnPalmCard.classList.toggle('is-tutorial-open', open);
+      this.showToast(
+        open
+          ? '3D PORTRAIT PALM CARD OPEN · IN QUEST 3, LOOK AT YOUR PALM TO SHOW IT'
+          : 'PALM CARD HIDDEN'
+      );
     });
 
     this.ui.btnModalClose.addEventListener('click', () => {
@@ -407,6 +341,7 @@ class MixedRealitySolarApp {
       if (e.key === 'f' || e.key === 'F') this._handleControlAction('fade');
       else if (e.key === 'l' || e.key === 'L') this._handleControlAction('lock');
       else if (e.key === 't' || e.key === 'T') this._handleControlAction('tutorial');
+      else if (e.key === 'm' || e.key === 'M') this.ui.btnPalmCard.click();
       else if (e.key === ' ') {
         e.preventDefault();
         this._handleControlAction('pause');
@@ -432,7 +367,9 @@ class MixedRealitySolarApp {
           this.hologramPanel.hide();
           this.solarSystem.returnStuckPlanet(curId);
           this.solarSystem.setFocusedBody(null);
-          this._highlightPlanetPill(this.solarSystem.orbitsPaused ? this.solarSystem.selectedBodyId : null);
+        } else if (this.spatialDock.desktopPreviewOpen) {
+          this.spatialDock.setDesktopPreviewOpen(false);
+          this.ui.btnPalmCard.classList.remove('is-tutorial-open');
         } else if (this.tutorialActive) {
           this.skipTutorial();
         }
@@ -552,9 +489,9 @@ class MixedRealitySolarApp {
     const step = TUTORIAL_STEPS[this.tutorialStepIndex];
     const isLast = this.tutorialStepIndex === TUTORIAL_STEPS.length - 1;
 
-    // Sync desktop HUD toggle state & 3D Quest dock button state
+    // Sync desktop HUD toggle state & Portrait Palm Card tutorial row
     this.ui.btnTutorial.classList.toggle('is-tutorial-open', this.tutorialActive);
-    this.spatialDock.setButtonState('tutorial', this.tutorialActive ? 'TUTORIAL ON' : 'TUTORIAL', this.tutorialActive);
+    this.spatialDock.setButtonState('tutorial', this.tutorialActive ? 'CLOSE' : 'OPEN', this.tutorialActive);
 
     // Sync 3D Curved Quest 3 SpatialTutorialPanel
     this.spatialTutorial.syncState({
@@ -606,29 +543,7 @@ class MixedRealitySolarApp {
 
   _syncPlanetSizeBar() {
     const paused = this.solarSystem.orbitsPaused;
-    this.ui.planetSizeBar.classList.toggle('hidden', !paused);
     this.hologramPanel.setPausedContext(paused);
-
-    const sel = this.solarSystem.getSelectedBody();
-    const canResize = paused && !!sel;
-    this.spatialDock.setButtonState('size_up', 'SIZE +', canResize);
-    this.spatialDock.setButtonState('size_down', 'SIZE −', canResize);
-
-    if (!paused) return;
-
-    if (sel) {
-      const s = sel.targetPlanetScale || 1.0;
-      this.ui.sizeBarPlanet.textContent = `${sel.data.name.toUpperCase()} SIZE`;
-      this.ui.sizeSlider.disabled = false;
-      this.ui.sizeSlider.value = s.toFixed(2);
-      this.ui.sizeBarValue.textContent = `${s.toFixed(2)}×`;
-      this._highlightPlanetPill(sel.id);
-    } else {
-      this.ui.sizeBarPlanet.textContent = 'SELECT A PLANET';
-      this.ui.sizeSlider.disabled = true;
-      this.ui.sizeSlider.value = '1.00';
-      this.ui.sizeBarValue.textContent = '1.00×';
-    }
   }
 
   _adjustPlanetSizeById(bodyId, delta) {
@@ -696,7 +611,7 @@ class MixedRealitySolarApp {
       const label = fadingIn ? 'Fade' : 'Reveal';
       this.ui.btnFade.textContent = label;
       this.ui.btnFade.classList.toggle('is-active', !fadingIn);
-      this.spatialDock.setButtonState('fade', fadingIn ? 'FADE OUT' : 'FADE IN', !fadingIn);
+      this.spatialDock.setButtonState('fade', fadingIn ? 'VISIBLE' : 'FADED', !fadingIn);
       this.showToast(fadingIn ? 'COSMIC FADE-IN' : 'COSMIC FADE-OUT');
       return;
     }
@@ -706,7 +621,7 @@ class MixedRealitySolarApp {
       this.audio.playButtonClick();
       this.ui.btnPause.textContent = paused ? 'Play' : 'Pause';
       this.ui.btnPause.classList.toggle('is-active', paused);
-      this.spatialDock.setButtonState('pause', paused ? 'PLAY' : 'PAUSE', paused);
+      this.spatialDock.setButtonState('pause', paused ? 'PAUSED' : 'PLAYING', paused);
 
       if (paused && !this.solarSystem.getSelectedBody()) {
         const defaultId = this.hologramPanel.activeRecord?.id || 'earth';
@@ -716,8 +631,8 @@ class MixedRealitySolarApp {
       this._markTutorialGestureCompleted('lock_pause');
       this.showToast(
         paused
-          ? 'PAUSED — POKE OR SELECT ANY PLANET TO INCREASE ITS SIZE'
-          : 'ORBITS PLAYING — CUSTOM PLANET SIZES KEPT'
+          ? 'ORBITS PAUSED · THROW ANY PLANET OR TAP PLAY TO RESUME'
+          : 'ORBITS PLAYING'
       );
       return;
     }
@@ -759,28 +674,23 @@ class MixedRealitySolarApp {
         this.cosmos.fadeIn();
         this.ui.btnFade.textContent = 'Fade';
         this.ui.btnFade.classList.remove('is-active');
-        this.spatialDock.setButtonState('fade', 'FADE OUT', false);
+        this.spatialDock.setButtonState('fade', 'VISIBLE', false);
       }
       this._syncLockUI();
       this._syncPlanetSizeBar();
       this._updateScaleHUD(1.0);
-      this.showToast('SOLAR SYSTEM RESET · AREA UNLOCKED · PLANET SIZES 1.00×');
+      this.showToast('SOLAR SYSTEM RESET · AREA UNLOCKED · SCALE 1.00×');
     }
   }
 
   /**
-   * Poking/selecting a planet ripples & selects it (for pause sizing) WITHOUT opening the Info Panel!
+   * Poking/selecting a planet ripples & selects it WITHOUT opening the Info Panel!
    */
   _onPlanetSelectedOnly(rec) {
     if (!rec) return;
     this.solarSystem.selectBody(rec.id);
     this._syncPlanetSizeBar();
-    this._highlightPlanetPill(rec.id);
-    this.showToast(
-      this.solarSystem.orbitsPaused
-        ? `${rec.data.name.toUpperCase()} SELECTED · ADJUST SIZE OR THROW TO OPEN INFO UI`
-        : `${rec.data.name.toUpperCase()} SELECTED · THROW PLANET TO OPEN NASA INFO UI`
-    );
+    this.showToast(`${rec.data.name.toUpperCase()} SELECTED · THROW PLANET TO OPEN NASA INFO UI`);
   }
 
   selectPlanetOnlyById(bodyId) {
@@ -799,7 +709,6 @@ class MixedRealitySolarApp {
     this.solarSystem.setFocusedBody(rec.id);
     this.hologramPanel.showForBody(rec, false, landingWorldPos);
     this._syncPlanetSizeBar();
-    this._highlightPlanetPill(rec.id);
     this._markTutorialGestureCompleted('throw');
     this.showToast(`${rec.data.name.toUpperCase()} ON LEFT · POINT AT PANEL & CLICK CLOSE ANYTIME`);
   }
@@ -810,12 +719,6 @@ class MixedRealitySolarApp {
     const landingWorldPos = this.solarSystem.throwPlanet(bodyId, velocity, this.camera);
     this.audio.playThrowReveal(rec.index);
     this._onPlanetStuckReveal(rec, landingWorldPos);
-  }
-
-  _highlightPlanetPill(bodyId) {
-    for (const [id, el] of this.planetPills.entries()) {
-      el.classList.toggle('is-selected', id === bodyId);
-    }
   }
 
   _updateScaleHUD(scale) {
@@ -886,6 +789,8 @@ class MixedRealitySolarApp {
       this.isInXR = true;
       document.body.classList.add('in-xr');
       this.desktopControls.enabled = false;
+      this.spatialDock.setDesktopPreviewOpen(false);
+      this.ui.btnPalmCard.classList.remove('is-tutorial-open');
 
       this.scene.background = null;
       this.renderer.setClearColor(0x000000, 0);
@@ -952,7 +857,7 @@ class MixedRealitySolarApp {
 
       this.hologramPanel.update(dt, elapsed, this.camera, this.solarSystem, fades.master);
       this.spatialTutorial.update(dt, elapsed, this.camera, this.isInXR, this.hologramPanel.isOpen);
-      this.spatialDock.update(dt, this.camera, this.isInXR);
+      this.spatialDock.update(dt, this.camera, this.isInXR, elapsed);
 
       this.renderer.render(this.scene, this.camera);
     });

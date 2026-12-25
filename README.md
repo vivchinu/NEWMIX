@@ -12,7 +12,7 @@ Live HTTPS URL: **https://vivchinu.github.io/NEWMIX/**
 | **Grab & Throw Planet** — Hands: Thumb + index pinch · Controllers: Hold **side grip button** (up close or via laser ray) & throw | Throws the planet smoothly forward across your room where it **sticks on the left** and opens the large, high-contrast **3D NASA Observatory Panel on the right** with zero overlap. |
 | **Point & Click UI (up to 8m)** — Hands: Point + pinch · Controllers: Aim laser + **front trigger** | Laser pointer + glowing reticle clicks **`✕ CLOSE`**, **`RETURN`**, **`OVERVIEW`**, **`SCIENCE`**, **`SIZE + / −`**, **`PHOTO`**, tutorial steps, and dock buttons from afar. |
 | **Select Planet Only** — Hands: Fingertip poke · Controllers: Aim + **front trigger** | Ripples and selects a planet (for pause-mode sizing) without opening the Info Panel. |
-| **Pause → Resize / Lock Room Area** | Grab open space (hand or side grip) to move when unlocked (auto-locks while playing; toggle **LOCKED / UNLOCKED** anytime). Tap **PAUSE**, select a planet, and tap **`SIZE +` / `SIZE −`**. |
+| **Palm Card Menu (Portrait 3D Card)** — Hands: Look at your **open palm** · Controllers: Press **A / B / X / Y** or turn controller face toward eyes | Opens the clean Portrait Card Menu right above your palm with **Area Lock**, **Orbits (Pause / Play)**, **Cosmos Fade**, **Tutorial**, and **Reset System** (replaces the old bottom bar). |
 | **Splash Screen & Simple Visual Tutorial** | Opens with an atmospheric splash screen and a clean 4-step **Big Image + Instruction** tutorial (2D on desktop, curved 3D panel in Quest 3 MR) with **← Back**, **Next →**, and **Skip / Skip (Already Done)**. |
 
 ## Running Locally
