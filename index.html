@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NASA Mixed Reality Solar System — Quest 3 WebXR</title>
+    <meta
+      name="description"
+      content="Explore an interactive NASA Mixed Reality Solar System in your room on Meta Quest 3 with two-hand middle-pinch zoom, sticky planet throw-to-inspect, far-distance hand raycasting, pause per-planet resizing, and area lock."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23070b14'/%3E%3Cellipse cx='32' cy='32' rx='24' ry='9' fill='none' stroke='%237cc6ff' stroke-width='2.5' transform='rotate(-22 32 32)'/%3E%3Ccircle cx='32' cy='32' r='11' fill='%23f4b860'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/index-sneJ6w6T.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-_dwjsWLV.css">
+  </head>
+  <body class="splash-active">
+    <div id="xr-canvas-container" aria-label="Interactive 3D NASA Solar System"></div>
+
+    <!-- ATMOSPHERIC SPLASH SCREEN (floats over the live 3D Solar System) -->
+    <section
+      class="splash-screen"
+      id="splash-screen"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="splash-title"
+    >
+      <div class="splash-inner">
+        <div class="splash-emblem" aria-hidden="true">
+          <svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="60" cy="60" r="52" stroke="rgba(208,226,250,0.14)" stroke-width="1" />
+            <ellipse
+              cx="60"
+              cy="60"
+              rx="48"
+              ry="19"
+              stroke="rgba(124,198,255,0.48)"
+              stroke-width="1.25"
+              transform="rotate(-24 60 60)"
+            />
+            <ellipse
+              cx="60"
+              cy="60"
+              rx="34"
+              ry="13"
+              stroke="rgba(244,184,96,0.52)"
+              stroke-width="1.2"
+              transform="rotate(18 60 60)"
+            />
+            <circle cx="60" cy="60" r="14" fill="url(#splashSunGrad)" />
+            <circle cx="60" cy="60" r="20" stroke="rgba(244,184,96,0.28)" stroke-width="1" />
+            <g class="emblem-orbit-a">
+              <circle cx="104" cy="40" r="3.6" fill="#7cc6ff" />
+            </g>
+            <g class="emblem-orbit-b">
+              <circle cx="28" cy="74" r="3" fill="#ffe0a3" />
+            </g>
+            <defs>
+              <radialGradient id="splashSunGrad" cx="0.38" cy="0.35" r="0.65">
+                <stop offset="0%" stop-color="#fff4d6" />
+                <stop offset="55%" stop-color="#f4b860" />
+                <stop offset="100%" stop-color="#d87b2d" />
+              </radialGradient>
+            </defs>
+          </svg>
+        </div>
+
+        <p class="splash-kicker">NASA ARCHIVE IMAGERY &nbsp;·&nbsp; META QUEST 3 MIXED REALITY</p>
+        <h1 class="splash-title" id="splash-title">Solar System Observatory</h1>
+        <p class="splash-subtitle">
+          Explore all eight planets and the Sun in your room using bare-hand tracking or Quest controllers — zoom, throw planets to inspect NASA data, and click floating panels from afar.
+        </p>
+
+        <div class="splash-gesture-strip" aria-label="Mixed Reality Controls Overview">
+          <div class="splash-gesture-item">
+            <span class="sg-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28" fill="none">
+                <circle cx="7" cy="14" r="3.5" stroke="#f4b860" stroke-width="1.6" />
+                <circle cx="21" cy="14" r="3.5" stroke="#f4b860" stroke-width="1.6" />
+                <line x1="11" y1="14" x2="17" y2="14" stroke="#ffe5b4" stroke-width="1.5" stroke-dasharray="2 2" />
+                <path d="M5 8L2 11M23 8L26 11" stroke="#7cc6ff" stroke-width="1.4" stroke-linecap="round" />
+              </svg>
+            </span>
+            <div class="sg-text">
+              <span class="sg-name">2-Hand / 2-Grip</span>
+              <span class="sg-desc">Zoom scale in &amp; out</span>
+            </div>
+          </div>
+
+          <div class="splash-gesture-item">
+            <span class="sg-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28" fill="none">
+                <circle cx="9" cy="15" r="4.5" stroke="#f4b860" stroke-width="1.6" />
+                <path d="M14 13L17 13" stroke="#7cc6ff" stroke-width="1.4" stroke-dasharray="2 2" />
+                <rect x="18" y="8" width="8" height="12" rx="2" stroke="#7cc6ff" stroke-width="1.5" />
+              </svg>
+            </span>
+            <div class="sg-text">
+              <span class="sg-name">Grab &amp; Throw</span>
+              <span class="sg-desc">Left orb · Right NASA UI</span>
+            </div>
+          </div>
+
+          <div class="splash-gesture-item">
+            <span class="sg-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28" fill="none">
+                <path d="M4 21L18 9" stroke="#f4b860" stroke-width="1.6" stroke-linecap="round" />
+                <circle cx="20" cy="8" r="4" stroke="#8ce3c4" stroke-width="1.5" />
+                <circle cx="20" cy="8" r="1.4" fill="#fff" />
+              </svg>
+            </span>
+            <div class="sg-text">
+              <span class="sg-name">Far-Distance Ray</span>
+              <span class="sg-desc">Point &amp; click to 8m</span>
+            </div>
+          </div>
+
+          <div class="splash-gesture-item">
+            <span class="sg-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28" fill="none">
+                <circle cx="14" cy="14" r="9" stroke="#f4b860" stroke-width="1.6" />
+                <line x1="10" y1="11" x2="18" y2="11" stroke="#7cc6ff" stroke-width="1.5" stroke-linecap="round" />
+                <line x1="10" y1="14" x2="18" y2="14" stroke="#7cc6ff" stroke-width="1.5" stroke-linecap="round" />
+                <line x1="10" y1="17" x2="18" y2="17" stroke="#7cc6ff" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </span>
+            <div class="sg-text">
+              <span class="sg-name">Wrist Menu</span>
+              <span class="sg-desc">Press wrist or A/B/X/Y</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="splash-actions" id="splash-actions">
+          <button id="btn-splash-primary" class="splash-btn splash-btn-primary" type="button">
+            Start With Tutorial
+          </button>
+          <button id="btn-splash-skip" class="splash-btn splash-btn-secondary" type="button">
+            Skip Tutorial
+          </button>
+          <button id="btn-splash-mr" class="splash-btn splash-btn-xr hidden" type="button">
+            Enter Mixed Reality
+          </button>
+        </div>
+
+        <div class="splash-footnote">
+          <span class="splash-dot" id="splash-xr-dot"></span>
+          <span id="splash-xr-status">Checking Quest 3 WebXR &amp; hand tracking…</span>
+          <span class="splash-done-tag hidden" id="splash-done-tag">· Tutorial completed earlier</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ELEVATED MINIMAL SPATIAL HUD (No Bottom Bar) -->
+    <div class="hud-layer" id="hud-layer">
+      <header class="hud-top">
+        <div class="brand-cluster">
+          <div class="brand-row">
+            <span class="brand-eyebrow">NASA · QUEST 3 MR</span>
+            <span class="brand-sep">·</span>
+            <span class="scale-chip" id="scale-readout">1.00×</span>
+          </div>
+          <h2 class="brand-title">Solar System</h2>
+          <div class="brand-status" id="xr-capability-label">Checking WebXR…</div>
+        </div>
+
+        <nav class="controls-cluster" aria-label="Experience Controls">
+          <button id="btn-enter-mr" class="btn btn-xr" type="button">
+            Enter Mixed Reality
+          </button>
+
+          <div class="control-capsule" role="group" aria-label="Simulation and Display Controls">
+            <button id="btn-lock" class="cap-btn" type="button" title="Lock or Unlock Solar System Room Area (L)">
+              Unlocked
+            </button>
+            <button id="btn-pause" class="cap-btn" type="button" title="Pause or Play Orbits (Space)">
+              Pause
+            </button>
+            <button id="btn-fade" class="cap-btn" type="button" title="Cosmic Fade Out / In (F)">
+              Fade
+            </button>
+            <button id="btn-stars" class="cap-btn is-active" type="button" title="Cycle Cosmic Starfield Depth">
+              Stars: MR
+            </button>
+            <button id="btn-room" class="cap-btn" type="button" title="Preview Simulated MR Room Backdrop">
+              Room
+            </button>
+            <button id="btn-audio" class="cap-btn is-active" type="button" title="Toggle Calm Cosmic Audio">
+              Audio
+            </button>
+            <button id="btn-reset" class="cap-btn" type="button" title="Reset Scale, Stuck Planets & Area Lock">
+              Reset
+            </button>
+            <button id="btn-tutorial" class="cap-btn" type="button" title="Open Tutorial (T)">
+              Tutorial
+            </button>
+            <button id="btn-palm-card" class="cap-btn" type="button" title="Preview 3D Portrait Menu Card (M)">
+              Menu Card
+            </button>
+          </div>
+        </nav>
+      </header>
+
+      <footer class="hud-bottom">
+        <!-- SIMPLE BIG-IMAGE TUTORIAL CARD (Desktop; in Quest 3 MR this runs in 3D SpatialTutorialPanel) -->
+        <aside
+          class="tutorial-coach hidden"
+          id="tutorial-coach"
+          aria-label="Mixed Reality Tutorial"
+        >
+          <div class="tut-head">
+            <div class="tut-meta">
+              <span class="tut-step-label" id="tut-step-label">1 / 4</span>
+              <div class="tut-progress-bars" id="tut-progress-bars" aria-hidden="true"></div>
+            </div>
+            <button id="btn-tut-skip-top" class="tut-skip-link" type="button">
+              Skip
+            </button>
+          </div>
+
+          <div class="tut-image-frame">
+            <img id="tut-image" class="tut-image" src="" alt="Mixed Reality gesture illustration" />
+          </div>
+
+          <div class="tut-body">
+            <h3 class="tut-title" id="tut-title">Zoom In &amp; Out</h3>
+            <p class="tut-instruction" id="tut-instruction"></p>
+          </div>
+
+          <div class="tut-footer">
+            <button id="btn-tut-prev" class="tut-btn" type="button">← Back</button>
+            <button id="btn-tut-skip" class="tut-btn tut-btn-skip" type="button">Skip</button>
+            <button id="btn-tut-next" class="tut-btn tut-btn-primary" type="button">Next →</button>
+          </div>
+        </aside>
+      </footer>
+    </div>
+
+    <div class="status-toast" id="status-toast" role="status" aria-live="polite"></div>
+
+    <div class="modal-backdrop" id="xr-modal" role="dialog" aria-modal="true" aria-labelledby="xr-modal-title">
+      <div class="modal-card">
+        <div class="modal-eyebrow">Meta Quest 3 Passthrough Ready</div>
+        <h2 class="modal-title" id="xr-modal-title">Open in Meta Quest Browser</h2>
+        <div class="modal-body">
+          This browser doesn’t report native WebXR <code>immersive-ar</code> passthrough. You can test every interaction right here on desktop (drag &amp; flick any planet to throw it left and open the panel on the right, pause to resize each planet, click panel buttons from any distance), or open directly on your Quest 3:
+          <ol>
+            <li>Enable <strong>Hand Tracking</strong> in Quest 3 Settings → Movement Tracking.</li>
+            <li>Open <strong>https://vivchinu.github.io/NEWMIX/</strong> in <strong>Meta Quest Browser</strong>.</li>
+            <li>Tap <strong>Enter Mixed Reality</strong> and allow passthrough + hand tracking.</li>
+          </ol>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-modal-room" class="btn is-active" type="button">Try Room Preview</button>
+          <button id="btn-modal-close" class="btn" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>
