@@ -310,10 +310,28 @@ export class HandTrackingManager {
       handCursorGroup,
       cursorRingMat,
       smoothedRayDir: new THREE.Vector3(0, 0, -1),
+      hasSmoothedRay: false,
       rayOverUI: false,
-      rayHitButton: null, // { kind: 'panelButton'|'dockButton', buttonId }
+      rayHitButton: null, // { kind: 'panelButton'|'dockButton'|'tutorialButton'|'wristButton', buttonId }
       consumedPinchForUI: false,
-      lastRayClickTime: 0,
+      lastRayClickTime: -1000,
+      // Strict visibility, warmup, anti-freeze & adaptive smoothing state
+      inputSource: null,
+      tracked: false,
+      readyForInteraction: false,
+      visibleTime: 0,
+      lostTime: 0,
+      frozenTime: 0,
+      hasSmoothedPose: false,
+      hasLastRawPose: false,
+      handScale: 1.0,
+      rawThumbTip: new THREE.Vector3(),
+      rawIndexTip: new THREE.Vector3(),
+      rawMiddleTip: new THREE.Vector3(),
+      rawWristPos: new THREE.Vector3(),
+      prevRawThumbTip: new THREE.Vector3(),
+      prevRawIndexTip: new THREE.Vector3(),
+      prevRawWristPos: new THREE.Vector3(),
       // Gesture states
       isMiddlePinching: false,
       isIndexPinching: false,
@@ -326,30 +344,42 @@ export class HandTrackingManager {
       grabOffsetWorld: new THREE.Vector3(),
       prevHandPos: new THREE.Vector3(),
       throwSamples: [],
-      lastPokeTime: 0,
+      lastPokeTime: -1000,
       lastPokedKey: null,
-      lostTime: 0,
       thumbTip: new THREE.Vector3(),
       indexTip: new THREE.Vector3(),
       middleTip: new THREE.Vector3(),
       wristPos: new THREE.Vector3(),
       indexPinchPoint: new THREE.Vector3(),
       middlePinchPoint: new THREE.Vector3(),
-      tracked: false,
+      rawIndexPinchPoint: new THREE.Vector3(),
     };
 
     xrHand.addEventListener('connected', (e) => {
-      state.connected = true;
-      state.handedness = e.data?.handedness || state.handedness;
-      this.callbacks.onHandStatus?.(true);
+      const isBareHand = Boolean(e.data && e.data.hand);
+      state.inputSource = isBareHand ? e.data : null;
+      state.connected = isBareHand;
+      if (isBareHand && e.data?.handedness) {
+        state.handedness = e.data.handedness;
+      }
+      if (!isBareHand) {
+        this._resetHandHiddenState(state, false);
+      } else {
+        this.callbacks.onHandStatus?.(true);
+      }
     });
     xrHand.addEventListener('disconnected', () => {
+      state.inputSource = null;
       state.connected = false;
-      state.tracked = false;
-      state.visGroup.visible = false;
-      state.handRayLine.visible = false;
-      state.handCursorGroup.visible = false;
-      this._releaseHandGrabs(state, false);
+      state.frozenTime = 0;
+      state.hasLastRawPose = false;
+      // CRITICAL: Three.js does NOT clear joint.visible on disconnect — clear every joint immediately!
+      if (xrHand.joints) {
+        for (const k in xrHand.joints) {
+          if (xrHand.joints[k]) xrHand.joints[k].visible = false;
+        }
+      }
+      this._resetHandHiddenState(state, false);
     });
 
     this.hands.push(state);
@@ -429,6 +459,7 @@ export class HandTrackingManager {
       cursorRingMat,
       inputSource: null,
       isGamepadController: false,
+      tracked: false,
       squeezing: false,
       grabMode: 'none', // 'none' | 'planet' | 'system' | 'lockedWait' | 'zoom'
       grabByRay: false,
@@ -442,9 +473,11 @@ export class HandTrackingManager {
 
     controller.addEventListener('connected', (e) => {
       ctrlState.inputSource = e.data;
-      ctrlState.isGamepadController = !e.data?.hand;
-      rayLine.visible = ctrlState.isGamepadController;
-      gripOrb.visible = ctrlState.isGamepadController;
+      ctrlState.isGamepadController = Boolean(e.data && !e.data.hand);
+      ctrlState.tracked = false;
+      rayLine.visible = false;
+      gripOrb.visible = false;
+      cursorGroup.visible = false;
       if (ctrlState.isGamepadController) {
         this.callbacks.onHandStatus?.(true);
       }
@@ -453,6 +486,7 @@ export class HandTrackingManager {
     controller.addEventListener('disconnected', () => {
       ctrlState.inputSource = null;
       ctrlState.isGamepadController = false;
+      ctrlState.tracked = false;
       ctrlState.squeezing = false;
       rayLine.visible = false;
       gripOrb.visible = false;
@@ -469,11 +503,13 @@ export class HandTrackingManager {
     // Handles BOTH Quest Touch Plus controller front triggers AND Meta Quest native hand pinch selectstart!
     controller.addEventListener('selectstart', () => {
       if (ctrlState.isGamepadController) {
-        this._onControllerTrigger(ctrlState);
+        if (ctrlState.tracked) {
+          this._onControllerTrigger(ctrlState);
+        }
       } else {
-        // Bare-hand Meta native selectstart: if hand ray is pointing at any UI button, fire it cleanly!
+        // Bare-hand Meta native selectstart: ONLY when the hand is genuinely visible & warmed up!
         const h = this.hands[index];
-        if (h && h.tracked && h.rayHitButton) {
+        if (h && h.readyForInteraction && h.rayHitButton) {
           this._fireRayUIButton(h);
         }
       }
@@ -481,7 +517,7 @@ export class HandTrackingManager {
 
     // Quest Touch Plus SIDE GRIP button -> Grab planet/system, Throw planet, or Two-Grip Zoom!
     controller.addEventListener('squeezestart', () => {
-      if (!ctrlState.isGamepadController) return;
+      if (!ctrlState.isGamepadController || !ctrlState.tracked) return;
       this._onControllerSqueezeStart(ctrlState);
     });
 
@@ -499,15 +535,19 @@ export class HandTrackingManager {
 
   _fireRayUIButton(h) {
     const now = performance.now();
-    if (!h.rayHitButton || now - h.lastRayClickTime < 360) return false;
+    if (!h.readyForInteraction || !h.rayHitButton || now - h.lastRayClickTime < 380) return false;
     h.lastRayClickTime = now;
     h.consumedPinchForUI = true;
 
     const { kind, buttonId } = h.rayHitButton;
     if (kind === 'wristButton') {
-      this.spatialDock.toggleXRMenu(this.camera);
-      this.audio.playButtonClick();
-      return true;
+      // Only toggle hand-anchored menu if the wrist hand itself is actually visible right now!
+      if (this.wristAnchorHandIndex >= 0 && this.hands[this.wristAnchorHandIndex]?.readyForInteraction) {
+        this.spatialDock.toggleXRMenu(this.camera, 'hand');
+        this.audio.playButtonClick();
+        return true;
+      }
+      return false;
     }
     if (kind === 'tutorialButton' && this.spatialTutorial) {
       this.spatialTutorial.triggerButton(buttonId);
@@ -529,44 +569,68 @@ export class HandTrackingManager {
   }
 
   /**
-   * Resolves a rock-solid far-distance pointer ray for a tracked Quest 3 bare hand:
-   *  - Primary: Meta Quest's stabilized targetRaySpace via renderer.xr.getController(index)
-   *  - Fallback: Smoothed skeleton aim ray (wrist/knuckle -> index-finger-tip)
+   * Resolves a rock-solid, pinch-stabilized far-distance pointer ray for a visibly tracked Quest 3 hand:
+   *  - Primary: Meta Quest's live targetRaySpace (ONLY when ctrl.visible & actually near this wrist!)
+   *  - Fallback: Smoothed skeleton aim ray (index metacarpal/wrist -> index-finger-tip)
+   *  - Pinch-Stabilization: damps ray drift as thumb + index close so distant UI clicks stay dead-center!
    */
-  _computeHandPointerRay(h, outOrigin, outDir) {
-    const ctrl = this.controllers[h.index]?.controller;
-    if (ctrl) {
+  _computeHandPointerRay(h, outOrigin, outDir, dt) {
+    let hasRaw = false;
+    const rawOrigin = this._vD;
+    const rawDir = this._vE;
+
+    const ctrlState = this.controllers[h.index];
+    const ctrl = ctrlState?.controller;
+    if (ctrl && ctrl.visible && !ctrlState.isGamepadController) {
       ctrl.updateMatrixWorld(true);
-      outOrigin.setFromMatrixPosition(ctrl.matrixWorld);
-      if (outOrigin.lengthSq() > 0.0001) {
+      rawOrigin.setFromMatrixPosition(ctrl.matrixWorld);
+      if (rawOrigin.lengthSq() > 0.0001 && rawOrigin.distanceTo(h.wristPos) < 0.36) {
         this.tempMatrix.identity().extractRotation(ctrl.matrixWorld);
-        outDir.set(0, 0, -1).applyMatrix4(this.tempMatrix).normalize();
-        return true;
+        rawDir.set(0, 0, -1).applyMatrix4(this.tempMatrix).normalize();
+        hasRaw = true;
       }
     }
 
-    // Skeleton fallback ray from index metacarpal/wrist through index tip
-    const joints = h.xrHand.joints;
-    const base = joints?.['index-finger-metacarpal']?.visible
-      ? joints['index-finger-metacarpal']
-      : joints?.['wrist'];
-    if (!base || !base.visible) return false;
+    if (!hasRaw) {
+      const joints = h.xrHand.joints;
+      const base = joints?.['index-finger-metacarpal']?.visible
+        ? joints['index-finger-metacarpal']
+        : joints?.['wrist'];
+      if (!base || !base.visible) return false;
 
-    base.getWorldPosition(this._vA);
-    outOrigin.copy(h.indexPinchPoint);
-    this._vB.subVectors(h.indexTip, this._vA);
-    if (this._vB.lengthSq() < 0.00001) return false;
-    this._vB.normalize();
-    h.smoothedRayDir.lerp(this._vB, 0.35).normalize();
+      base.getWorldPosition(this._vA);
+      rawOrigin.copy(h.indexPinchPoint);
+      rawDir.subVectors(h.indexTip, this._vA);
+      if (rawDir.lengthSq() < 0.00001) return false;
+      rawDir.normalize();
+    }
+
+    outOrigin.copy(rawOrigin);
+
+    if (!h.hasSmoothedRay) {
+      h.smoothedRayDir.copy(rawDir);
+      h.hasSmoothedRay = true;
+    } else {
+      // Pinch-stabilized smoothing: steady aim freezes gently as fingers close to click!
+      const pinchLock =
+        h.isIndexPinching || h.indexPinchStrength >= 0.72
+          ? 2.2
+          : h.indexPinchStrength >= 0.45
+          ? 6.0
+          : 18.0;
+      const alpha = 1 - Math.exp(-pinchLock * Math.max(dt, 0.004));
+      h.smoothedRayDir.lerp(rawDir, alpha).normalize();
+    }
+
     outDir.copy(h.smoothedRayDir);
     return true;
   }
 
   /**
-   * Raycasts each tracked hand against the 3D Tutorial Panel, 3D Info Panel, Portrait Card Menu,
+   * Raycasts each visibly tracked hand against the 3D Tutorial Panel, 3D Info Panel, Portrait Card Menu,
    * and the wearable 3D Wrist Button from up to 8m away.
    */
-  _processHandRaycasting() {
+  _processHandRaycasting(dt) {
     const uiTargets = [
       ...(this.spatialTutorial ? this.spatialTutorial.getRaycastTargets() : []),
       ...this.hologramPanel.getRaycastTargets(),
@@ -579,9 +643,9 @@ export class HandTrackingManager {
       h.rayOverUI = false;
       h.rayHitButton = null;
 
-      // Don't display UI pointer ray while actively holding a planet, moving system, or zooming
+      // Never show pointer ray or cursor dots when hand is hidden, warming up, grabbing, or zooming
       if (
-        !h.tracked ||
+        !h.readyForInteraction ||
         !uiTargets.length ||
         h.grabMode !== 'none' ||
         h.isMiddlePinching ||
@@ -589,10 +653,11 @@ export class HandTrackingManager {
       ) {
         h.handRayLine.visible = false;
         h.handCursorGroup.visible = false;
+        if (!h.tracked) h.hasSmoothedRay = false;
         continue;
       }
 
-      if (!this._computeHandPointerRay(h, this._rayOrigin, this._rayDir)) {
+      if (!this._computeHandPointerRay(h, this._rayOrigin, this._rayDir, dt)) {
         h.handRayLine.visible = false;
         h.handCursorGroup.visible = false;
         continue;
@@ -758,8 +823,10 @@ export class HandTrackingManager {
     const { kind, buttonId, bodyId } = hitObj.userData || {};
 
     if (kind === 'wristButton') {
-      this.spatialDock.toggleXRMenu(this.camera);
-      this.audio.playButtonClick();
+      if (this.wristAnchorHandIndex >= 0) {
+        this.spatialDock.toggleXRMenu(this.camera, 'hand');
+        this.audio.playButtonClick();
+      }
     } else if (kind === 'tutorialButton' && this.spatialTutorial) {
       this.spatialTutorial.triggerButton(buttonId);
       this.audio.playButtonClick();
@@ -939,6 +1006,37 @@ export class HandTrackingManager {
     this._refreshSystemGrabFlag();
   }
 
+  /**
+   * Immediately wipes ALL visuals, cursor dots, rays, and ghost gesture state the exact frame
+   * a hand leaves view, goes behind the user's back, or loses Quest 3 optical tracking.
+   */
+  _resetHandHiddenState(h, allowReleaseThrow = false) {
+    h.tracked = false;
+    h.readyForInteraction = false;
+    h.visibleTime = 0;
+    h.hasSmoothedPose = false;
+    h.hasSmoothedRay = false;
+    h.rayOverUI = false;
+    h.rayHitButton = null;
+    h.lastPokedKey = null;
+    h.visGroup.visible = false;
+    h.handRayLine.visible = false;
+    h.handCursorGroup.visible = false;
+
+    if (h.grabMode !== 'none') {
+      this._releaseHandGrabs(h, allowReleaseThrow);
+    } else {
+      h.isMiddlePinching = false;
+      h.isIndexPinching = false;
+      h.wasIndexPinching = false;
+      h.consumedPinchForUI = false;
+      h.isFistGrabbing = false;
+      h.indexPinchStrength = 0;
+      h.middlePinchStrength = 0;
+      h.throwSamples = [];
+    }
+  }
+
   _refreshSystemGrabFlag() {
     const anySys =
       this.hands.some((x) => x.grabMode === 'system') ||
@@ -946,63 +1044,182 @@ export class HandTrackingManager {
     this.solarSystem.systemGrabbed = anySys;
   }
 
-  _sampleHand(h, dt) {
+  _adaptiveSmoothVec(outVec, rawVec, dt, snap) {
+    if (snap) {
+      outVec.copy(rawVec);
+      return;
+    }
+    const safeDt = Math.max(dt, 0.004);
+    const speed = rawVec.distanceTo(outVec) / safeDt;
+    // Steady hand = silky smooth anti-jitter (15 Hz); fast motion/throw = instant response (58 Hz)
+    const rate = THREE.MathUtils.clamp(15.0 + speed * 42.0, 15.0, 58.0);
+    const alpha = 1 - Math.exp(-rate * safeDt);
+    outVec.lerp(rawVec, alpha);
+  }
+
+  /**
+   * Strict 5-layer Meta Quest 3 optical hand visibility check:
+   *  1. Live connected bare hand & xrHand.visible (eliminates Three.js stale-joint disconnect bug)
+   *  2. Direct XRFrame.getJointPose check rejecting null OR emulatedPosition (guessed/occluded poses)
+   *  3. Core joint visibility + non-origin + human hand-span sanity
+   *  4. Camera forward-cone check (rejects hands hidden behind the user's back or head)
+   *  5. Anti-freeze watchdog (rejects SDK-frozen poses that stop moving bit-for-bit)
+   */
+  _sampleHand(h, dt, xrFrame, refSpace, activeSources) {
+    // Gate 1: Must be an actively connected bare hand present in current XR session inputSources
+    const stillActiveSource =
+      h.connected &&
+      Boolean(h.inputSource?.hand) &&
+      h.xrHand.visible &&
+      (!activeSources || activeSources.has(h.inputSource));
+
     const joints = h.xrHand.joints;
     const wrist = joints?.['wrist'];
     const thumbTip = joints?.['thumb-tip'];
     const indexTip = joints?.['index-finger-tip'];
     const middleTip = joints?.['middle-finger-tip'];
 
-    const hasCoreJoints =
-      wrist && wrist.visible &&
-      thumbTip && thumbTip.visible &&
-      indexTip && indexTip.visible &&
-      middleTip && middleTip.visible;
+    let isVisiblyTracked =
+      stillActiveSource &&
+      Boolean(
+        wrist && wrist.visible &&
+        thumbTip && thumbTip.visible &&
+        indexTip && indexTip.visible &&
+        middleTip && middleTip.visible
+      );
 
-    if (!hasCoreJoints) {
-      h.tracked = false;
-      h.visGroup.visible = false;
-      h.handRayLine.visible = false;
-      h.handCursorGroup.visible = false;
-      h.lostTime += dt;
-      if (h.lostTime > 0.35 && h.grabMode !== 'none') {
-        this._releaseHandGrabs(h, true);
+    // Gate 2: Direct WebXR XRFrame joint pose check (reject null or emulated/extrapolated poses!)
+    if (isVisiblyTracked && xrFrame && refSpace && typeof xrFrame.getJointPose === 'function') {
+      try {
+        const xrHandData = h.inputSource.hand;
+        const coreNames = ['wrist', 'thumb-tip', 'index-finger-tip', 'middle-finger-tip'];
+        for (const name of coreNames) {
+          const jSpace = xrHandData.get(name);
+          const pose = jSpace ? xrFrame.getJointPose(jSpace, refSpace) : null;
+          if (!pose || pose.emulatedPosition) {
+            isVisiblyTracked = false;
+            break;
+          }
+        }
+      } catch {
+        // Fallback cleanly to Three.js joint visibility & spatial checks
       }
+    }
+
+    // Gate 3 & Gate 4: Read raw joint world positions and verify human anatomy + forward camera cone
+    if (isVisiblyTracked) {
+      thumbTip.getWorldPosition(h.rawThumbTip);
+      indexTip.getWorldPosition(h.rawIndexTip);
+      middleTip.getWorldPosition(h.rawMiddleTip);
+      wrist.getWorldPosition(h.rawWristPos);
+
+      const span = h.rawWristPos.distanceTo(h.rawIndexTip);
+      const wristNonOrigin = h.rawWristPos.lengthSq() > 0.001;
+      const distFromHead = h.rawWristPos.distanceTo(this._camPos);
+
+      // Compute angle relative to headset forward look direction (Quest 3 cameras face forward/down)
+      this._vA.subVectors(h.rawWristPos, this._camPos);
+      const forwardDot = distFromHead > 0.001 ? this._vA.dot(this._camFwd) / distFromHead : -1;
+
+      const inCameraCone =
+        wristNonOrigin &&
+        span >= 0.04 &&
+        span <= 0.36 &&
+        distFromHead >= 0.06 &&
+        distFromHead <= 1.25 &&
+        forwardDot >= 0.05; // Rejects hands hidden behind the user's back or behind the head
+
+      if (!inCameraCone) {
+        isVisiblyTracked = false;
+      }
+    }
+
+    // Gate 5: Anti-freeze watchdog (detects SDK-frozen last-known poses when hand vanishes!)
+    if (isVisiblyTracked) {
+      if (h.hasLastRawPose) {
+        const rawDelta =
+          h.rawWristPos.distanceTo(h.prevRawWristPos) +
+          h.rawIndexTip.distanceTo(h.prevRawIndexTip) +
+          h.rawThumbTip.distanceTo(h.prevRawThumbTip);
+        if (rawDelta < 0.000015) {
+          h.frozenTime += dt;
+          if (h.frozenTime > 0.30) {
+            isVisiblyTracked = false;
+          }
+        } else {
+          h.frozenTime = 0;
+        }
+      }
+      h.hasLastRawPose = true;
+      h.prevRawWristPos.copy(h.rawWristPos);
+      h.prevRawIndexTip.copy(h.rawIndexTip);
+      h.prevRawThumbTip.copy(h.rawThumbTip);
+    }
+
+    if (!isVisiblyTracked) {
+      h.lostTime += dt;
+      // Hide EVERY dot, bone, ring, and ray immediately on frame 0!
+      // Only allow a brief fast-throw completion if a planet was literally being flung as it left FOV
+      const allowQuickThrow =
+        h.grabMode === 'planet' &&
+        h.lostTime <= 0.14 &&
+        this._computeThrowVelocity(h.throwSamples).length() >= HAND_THROW_SPEED_THRESHOLD;
+      this._resetHandHiddenState(h, allowQuickThrow);
       return;
     }
 
+    const snap = !h.hasSmoothedPose;
     h.tracked = true;
     h.lostTime = 0;
+    h.visibleTime += dt;
+    // Brief 120ms stability warmup prevents first-frame tracking-acquisition ghost clicks/grabs!
+    h.readyForInteraction = h.visibleTime >= 0.12;
     h.visGroup.visible = true;
 
     h.wasIndexPinching = h.isIndexPinching;
 
-    thumbTip.getWorldPosition(h.thumbTip);
-    indexTip.getWorldPosition(h.indexTip);
-    middleTip.getWorldPosition(h.middleTip);
-    wrist.getWorldPosition(h.wristPos);
+    // Velocity-adaptive smoothing: eliminates optical fingertip jitter while preserving snappy throws!
+    this._adaptiveSmoothVec(h.thumbTip, h.rawThumbTip, dt, snap);
+    this._adaptiveSmoothVec(h.indexTip, h.rawIndexTip, dt, snap);
+    this._adaptiveSmoothVec(h.middleTip, h.rawMiddleTip, dt, snap);
+    this._adaptiveSmoothVec(h.wristPos, h.rawWristPos, dt, snap);
+    h.hasSmoothedPose = true;
 
     h.indexPinchPoint.copy(h.thumbTip).add(h.indexTip).multiplyScalar(0.5);
     h.middlePinchPoint.copy(h.thumbTip).add(h.middleTip).multiplyScalar(0.5);
+    h.rawIndexPinchPoint.copy(h.rawThumbTip).add(h.rawIndexTip).multiplyScalar(0.5);
+
+    // Estimate user's hand scale from wrist -> middle knuckle so pinch thresholds fit every hand size!
+    const palmRef = joints?.['middle-finger-metacarpal'];
+    if (palmRef?.visible) {
+      palmRef.getWorldPosition(this._vA);
+      const palmLen = h.rawWristPos.distanceTo(this._vA);
+      if (palmLen > 0.045 && palmLen < 0.15) {
+        const targetScale = THREE.MathUtils.clamp(palmLen / 0.085, 0.78, 1.25);
+        h.handScale = snap ? targetScale : THREE.MathUtils.lerp(h.handScale, targetScale, Math.min(1, dt * 6));
+      }
+    }
+    const hs = h.handScale;
 
     const dIndex = h.thumbTip.distanceTo(h.indexTip);
     const dMiddle = h.thumbTip.distanceTo(h.middleTip);
 
-    h.indexPinchStrength = THREE.MathUtils.clamp(1 - (dIndex - 0.02) / 0.055, 0, 1);
-    h.middlePinchStrength = THREE.MathUtils.clamp(1 - (dMiddle - 0.02) / 0.055, 0, 1);
+    h.indexPinchStrength = THREE.MathUtils.clamp(1 - (dIndex - 0.02 * hs) / (0.055 * hs), 0, 1);
+    h.middlePinchStrength = THREE.MathUtils.clamp(1 - (dMiddle - 0.02 * hs) / (0.055 * hs), 0, 1);
 
     // 1. MIDDLE PINCH detection (zooms ONLY when BOTH hands pinch)
-    const middleEngage = dMiddle < 0.029 && dMiddle <= dIndex + 0.008;
-    const middleRelease = dMiddle > 0.044;
-    if (!h.isMiddlePinching && middleEngage && h.grabMode === 'none') {
+    const middleEngage = dMiddle < 0.028 * hs && dMiddle <= dIndex + 0.008 * hs;
+    const middleRelease = dMiddle > 0.043 * hs;
+    if (!h.isMiddlePinching && middleEngage && h.grabMode === 'none' && h.readyForInteraction) {
       h.isMiddlePinching = true;
     } else if (h.isMiddlePinching && middleRelease) {
       h.isMiddlePinching = false;
     }
 
     // 2. INDEX PINCH detection (Click UI via raycast, or Grab Planet / Unlocked System)
-    const indexEngage = dIndex < 0.027 && !h.isMiddlePinching && dIndex < dMiddle + 0.004;
-    const indexRelease = dIndex > 0.040;
+    const indexEngage =
+      dIndex < 0.026 * hs && !h.isMiddlePinching && dIndex < dMiddle + 0.004 * hs && h.readyForInteraction;
+    const indexRelease = dIndex > 0.039 * hs;
     if (!h.isIndexPinching && indexEngage) {
       h.isIndexPinching = true;
     } else if (h.isIndexPinching && indexRelease) {
@@ -1013,10 +1230,10 @@ export class HandTrackingManager {
     // 3. FIST / PALM GRAB detection
     const ringTip = joints?.['ring-finger-tip'];
     const pinkyTip = joints?.['pinky-finger-tip'];
-    const palmRef = joints?.['middle-finger-metacarpal'] || wrist;
+    const fistRef = palmRef?.visible ? palmRef : wrist;
     let isFist = false;
-    if (ringTip?.visible && pinkyTip?.visible && palmRef?.visible) {
-      palmRef.getWorldPosition(this._vA);
+    if (h.readyForInteraction && ringTip?.visible && pinkyTip?.visible && fistRef?.visible) {
+      fistRef.getWorldPosition(this._vA);
       const dI = h.indexTip.distanceTo(this._vA);
       const dM = h.middleTip.distanceTo(this._vA);
       ringTip.getWorldPosition(this._vB);
@@ -1024,7 +1241,7 @@ export class HandTrackingManager {
       const dR = this._vB.distanceTo(this._vA);
       const dP = this._vC.distanceTo(this._vA);
       const avgCurl = (dI + dM + dR + dP) * 0.25;
-      const fistThresh = h.isFistGrabbing ? 0.088 : 0.068;
+      const fistThresh = (h.isFistGrabbing ? 0.086 : 0.066) * hs;
       isFist = avgCurl < fistThresh && !h.isMiddlePinching;
     }
     h.isFistGrabbing = isFist;
@@ -1033,12 +1250,14 @@ export class HandTrackingManager {
   }
 
   _updateHandVisuals(h, joints) {
-    this.camera.getWorldPosition(this._camPos);
+    // Smooth 140ms fade-in when hand enters view (instant snap-off handled when hand hides)
+    const visFade = THREE.MathUtils.clamp(h.visibleTime / 0.14, 0, 1);
 
     h.indexTipRing.position.copy(h.indexTip);
     h.indexTipRing.lookAt(this._camPos);
-    const pokeScale = h.isIndexPinching ? 0.65 : 1.0 + h.indexPinchStrength * 0.25;
+    const pokeScale = h.isIndexPinching ? 0.65 : 1.0 + h.indexPinchStrength * 0.22;
     h.indexTipRing.scale.setScalar(pokeScale);
+    h.indexTipRing.material.opacity = 0.80 * visFade;
     h.indexTipRing.material.color.setHex(
       h.grabMode === 'planet' ? 0xffe0a0 : h.isIndexPinching ? 0x6ce3ff : 0x8cd2ff
     );
@@ -1046,22 +1265,31 @@ export class HandTrackingManager {
     h.middlePinchRing.position.copy(h.middlePinchPoint);
     h.middlePinchRing.lookAt(this._camPos);
     const showMid = h.isMiddlePinching || h.middlePinchStrength > 0.45;
-    h.middlePinchRing.material.opacity = this.twoHandZoom.active
+    const midOpacity = this.twoHandZoom.active
       ? 0.96
       : h.isMiddlePinching
       ? 0.52
       : showMid
       ? (h.middlePinchStrength - 0.45) * 0.5
       : 0;
+    h.middlePinchRing.material.opacity = midOpacity * visFade;
     h.middlePinchRing.scale.setScalar(this.twoHandZoom.active ? 1.55 : h.isMiddlePinching ? 1.15 : 0.9);
 
-    const dummy = new THREE.Object3D();
+    h.jointMat.opacity = 0.32 * visFade;
+    h.boneMat.opacity = 0.22 * visFade;
+
+    if (!this._jointDummy) this._jointDummy = new THREE.Object3D();
+    const dummy = this._jointDummy;
     for (let i = 0; i < ALL_JOINTS.length; i++) {
       const j = joints[ALL_JOINTS[i]];
       if (j && j.visible) {
         j.getWorldPosition(dummy.position);
-        const isTip = ALL_JOINTS[i].endsWith('-tip');
-        dummy.scale.setScalar(isTip ? 1.25 : 0.85);
+        if (dummy.position.distanceTo(h.rawWristPos) < 0.36) {
+          const isTip = ALL_JOINTS[i].endsWith('-tip');
+          dummy.scale.setScalar(isTip ? 1.15 : 0.78);
+        } else {
+          dummy.scale.setScalar(0.0001);
+        }
       } else {
         dummy.scale.setScalar(0.0001);
       }
@@ -1074,9 +1302,18 @@ export class HandTrackingManager {
     for (const [aName, bName] of BONE_PAIRS) {
       const ja = joints[aName];
       const jb = joints[bName];
+      let validBone = false;
       if (ja?.visible && jb?.visible) {
         ja.getWorldPosition(this._vA);
         jb.getWorldPosition(this._vB);
+        if (
+          this._vA.distanceTo(h.rawWristPos) < 0.36 &&
+          this._vB.distanceTo(h.rawWristPos) < 0.36
+        ) {
+          validBone = true;
+        }
+      }
+      if (validBone) {
         h.bonePositions[ptr++] = this._vA.x;
         h.bonePositions[ptr++] = this._vA.y;
         h.bonePositions[ptr++] = this._vA.z;
@@ -1090,6 +1327,46 @@ export class HandTrackingManager {
     h.boneLines.geometry.attributes.position.needsUpdate = true;
   }
 
+  /**
+   * Verifies live tracking status for Quest Touch Plus controllers so put-down or hidden
+   * controllers never leave floating laser beams, orbs, or cursor dots in the room.
+   */
+  _syncControllerTracking(xrFrame, refSpace, activeSources) {
+    for (const c of this.controllers) {
+      if (!c.isGamepadController || !c.inputSource) {
+        c.tracked = false;
+        c.rayLine.visible = false;
+        c.gripOrb.visible = false;
+        c.cursorGroup.visible = false;
+        continue;
+      }
+
+      let liveTracked =
+        c.controller.visible && (!activeSources || activeSources.has(c.inputSource));
+
+      if (liveTracked && xrFrame && refSpace && c.inputSource.targetRaySpace) {
+        try {
+          const pose = xrFrame.getPose(c.inputSource.targetRaySpace, refSpace);
+          if (!pose || pose.emulatedPosition) {
+            liveTracked = false;
+          }
+        } catch {
+          // Fallback to controller.visible
+        }
+      }
+
+      c.tracked = liveTracked;
+      if (!liveTracked) {
+        c.rayLine.visible = false;
+        c.gripOrb.visible = false;
+        c.cursorGroup.visible = false;
+        if (c.squeezing || c.grabMode !== 'none') {
+          this._onControllerSqueezeEnd(c);
+        }
+      }
+    }
+  }
+
   update(dt, elapsed, isInXR) {
     if (!isInXR) {
       this.zoomBeam.visible = false;
@@ -1098,11 +1375,10 @@ export class HandTrackingManager {
       this.spatialDock.setWristButtonPose({ visible: false });
       this.spatialDock.setXRMenuOpen(false);
       for (const h of this.hands) {
-        h.visGroup.visible = false;
-        h.handRayLine.visible = false;
-        h.handCursorGroup.visible = false;
+        this._resetHandHiddenState(h, false);
       }
       for (const c of this.controllers) {
+        c.tracked = false;
         c.rayLine.visible = false;
         c.gripOrb.visible = false;
         c.cursorGroup.visible = false;
@@ -1110,23 +1386,43 @@ export class HandTrackingManager {
       return;
     }
 
-    for (const h of this.hands) {
-      this._sampleHand(h, dt);
+    // Grab current headset pose & live WebXR frame once per animation tick
+    this.camera.getWorldPosition(this._camPos);
+    this.camera.getWorldDirection(this._camFwd);
+
+    const xrFrame = typeof this.renderer.xr.getFrame === 'function' ? this.renderer.xr.getFrame() : null;
+    const refSpace =
+      typeof this.renderer.xr.getReferenceSpace === 'function'
+        ? this.renderer.xr.getReferenceSpace()
+        : null;
+
+    let activeSources = null;
+    if (xrFrame?.session?.inputSources) {
+      activeSources = new Set();
+      for (const src of xrFrame.session.inputSources) {
+        activeSources.add(src);
+      }
     }
+
+    for (const h of this.hands) {
+      this._sampleHand(h, dt, xrFrame, refSpace, activeSources);
+    }
+
+    this._syncControllerTracking(xrFrame, refSpace, activeSources);
 
     // 1. Two-hand middle-pinch zoom (hands)
     this._processTwoHandMiddlePinchZoom();
 
-    // 2. Wearable 3D Wrist Menu Button (hands) + Controller A/B/X/Y Menu Toggle (no palm gesture!)
+    // 2. Left-Wrist 3D Button & Hand-Anchored Menu + Controller A/B/X/Y Menu Toggle
     this._processWristButtonAndControllerMenu();
 
     // 3. Far-distance Hand Raycasting against 3D Tutorial, Info Panel, Portrait Menu Card & Wrist Button
-    this._processHandRaycasting();
+    this._processHandRaycasting(dt);
 
     // 4. Planet & Solar System Grabs (hands)
     this._processGrabs();
 
-    // 5. Close-range direct fingertip pokes (including pressing the 3D Wrist Button with your other hand!)
+    // 5. Close-range direct fingertip pokes (including pressing the 3D Wrist Button with your right hand!)
     this._processPokes();
 
     // 6. Full Quest Touch Plus Controller parity (side grip = grab/throw/two-grip zoom, trigger = raycast UI / select)
@@ -1134,42 +1430,50 @@ export class HandTrackingManager {
   }
 
   /**
-   * Positions the wearable 3D Wrist Menu Button cleanly on the user's tracked wrist (left preferred,
-   * right fallback) so pressing it opens/closes the Portrait Card Menu — and keeps Quest Controller
-   * A / B / X / Y button toggling with zero palm-gesture auto-triggers.
+   * Anchors BOTH the wearable 3D Wrist Button AND the hand-opened Portrait Quick Controls Card
+   * strictly to your visible LEFT hand — so when your left hand is hidden behind your back or
+   * out of view, BOTH immediately disappear (never floating in front of your face or teleporting
+   * to the other hand!). Quest Controller A / B / X / Y continues toggling in controller mode.
    */
   _processWristButtonAndControllerMenu() {
-    this.camera.getWorldPosition(this._camPos);
+    // A. Strict LEFT-wrist anchor (only visible when your left hand is actively seen in front of you!)
+    const leftHand = this.hands.find((h) => h.tracked && h.handedness === 'left');
 
-    // A. Anchor the wearable 3D Wrist Button on the user's tracked wrist (prefer left wrist like a watch)
-    const leftTracked = this.hands.find((h) => h.tracked && h.handedness === 'left');
-    const anyTracked = leftTracked || this.hands.find((h) => h.tracked);
+    if (leftHand && !this.twoHandZoom.active) {
+      this.wristAnchorHandIndex = leftHand.index;
 
-    if (anyTracked && !this.twoHandZoom.active) {
-      this.wristAnchorHandIndex = anyTracked.index;
-      // Float the watch-style MENU button 3.8cm above & slightly toward viewer from the wrist bone
-      this._vA.copy(anyTracked.wristPos);
-      this._vB.subVectors(this._camPos, this._vA);
+      // Vector from left wrist toward viewer's eyes
+      this._vB.subVectors(this._camPos, leftHand.wristPos);
       if (this._vB.lengthSq() > 0.0001) {
         this._vB.normalize();
       } else {
         this._vB.set(0, 0, 1);
       }
-      this._vA.y += 0.042;
+
+      // 1) Watch-style MENU disc right on top of the left wrist
+      this._vA.copy(leftHand.wristPos);
+      this._vA.y += 0.036;
       this._vA.addScaledVector(this._vB, 0.022);
+
+      // 2) Hand-anchored Portrait Menu Card cleanly above the left wrist (zero overlap with wrist button!)
+      this._vD.copy(leftHand.wristPos);
+      this._vD.y += 0.255;
+      this._vD.addScaledVector(this._vB, -0.02);
 
       this.spatialDock.setWristButtonPose({
         visible: true,
         worldPos: this._vA,
+        handMenuPos: this._vD,
       });
     } else {
+      // Left hand is hidden / behind back / not visible -> hide Wrist Button AND Hand Menu IMMEDIATELY!
       this.wristAnchorHandIndex = -1;
       this.spatialDock.setWristButtonPose({ visible: false });
     }
 
-    // B. Quest Touch Plus Controller face button toggle (A / B / X / Y) -> opens/closes Portrait Card Menu
+    // B. Quest Touch Plus Controller face button toggle (A / B / X / Y) -> toggles controller-mode Portrait Card
     for (const c of this.controllers) {
-      if (!c.isGamepadController) {
+      if (!c.isGamepadController || !c.tracked) {
         this.prevMenuBtnPressed[c.index] = false;
         continue;
       }
@@ -1179,7 +1483,7 @@ export class HandTrackingManager {
       this.prevMenuBtnPressed[c.index] = menuPressed;
 
       if (menuPressed && !wasPressed) {
-        this.spatialDock.toggleXRMenu(this.camera);
+        this.spatialDock.toggleXRMenu(this.camera, 'controller');
         this.audio.playButtonClick();
       }
     }
@@ -1187,7 +1491,11 @@ export class HandTrackingManager {
 
   _processTwoHandMiddlePinchZoom() {
     const [h0, h1] = this.hands;
-    const bothMiddle = h0.tracked && h1.tracked && h0.isMiddlePinching && h1.isMiddlePinching;
+    const bothMiddle =
+      h0.readyForInteraction &&
+      h1.readyForInteraction &&
+      h0.isMiddlePinching &&
+      h1.isMiddlePinching;
 
     if (bothMiddle) {
       const dist = Math.max(0.05, h0.middlePinchPoint.distanceTo(h1.middlePinchPoint));
@@ -1231,7 +1539,7 @@ export class HandTrackingManager {
     if (this.twoHandZoom.active) return;
 
     for (const h of this.hands) {
-      if (!h.tracked || h.isMiddlePinching) continue;
+      if (!h.readyForInteraction || h.isMiddlePinching) continue;
 
       // If this hand is currently aiming at the UI panel/dock or just pinched a UI button, do NOT start grabs!
       if (h.grabMode === 'none' && (h.consumedPinchForUI || h.rayOverUI)) {
@@ -1271,7 +1579,7 @@ export class HandTrackingManager {
             );
             h.prevHandPos.copy(h.indexPinchPoint);
             h.throwSamples = [];
-            this._recordThrowSample(h.throwSamples, h.indexPinchPoint);
+            this._recordThrowSample(h.throwSamples, h.rawIndexPinchPoint);
 
             this.solarSystem.selectBody(chosen.id);
             this.solarSystem.grabPlanet(chosen.id);
@@ -1333,7 +1641,7 @@ export class HandTrackingManager {
       if (!h.tracked || h.grabMode !== 'planet' || !h.grabbedPlanetId) continue;
       const targetWorldPos = this._vA.copy(h.indexPinchPoint).add(h.grabOffsetWorld);
       this.solarSystem.updateGrabbedPlanetWorld(h.grabbedPlanetId, targetWorldPos);
-      this._recordThrowSample(h.throwSamples, h.indexPinchPoint);
+      this._recordThrowSample(h.throwSamples, h.rawIndexPinchPoint);
       h.prevHandPos.copy(h.indexPinchPoint);
     }
 
@@ -1376,7 +1684,7 @@ export class HandTrackingManager {
 
     for (const h of this.hands) {
       if (
-        !h.tracked ||
+        !h.readyForInteraction ||
         h.isMiddlePinching ||
         h.isIndexPinching ||
         h.isFistGrabbing ||
@@ -1387,14 +1695,19 @@ export class HandTrackingManager {
 
       const tip = h.indexTip;
 
-      // 0a. Direct opposite-hand fingertip press on wearable 3D Wrist Menu Button
-      if (h.index !== this.wristAnchorHandIndex && this.spatialDock.checkWristButtonPoke(tip)) {
+      // 0a. Direct opposite-hand fingertip press on wearable 3D Wrist Menu Button (strictly when left hand is visible!)
+      if (
+        this.wristAnchorHandIndex >= 0 &&
+        h.index !== this.wristAnchorHandIndex &&
+        this.hands[this.wristAnchorHandIndex]?.readyForInteraction &&
+        (this.spatialDock.checkWristButtonPoke(tip) || this.spatialDock.checkWristButtonPoke(h.rawIndexTip))
+      ) {
         this.spatialDock.setWristButtonHover();
         const key = 'wrist:menu';
         if (now - h.lastPokeTime > 520 && h.lastPokedKey !== key) {
           h.lastPokeTime = now;
           h.lastPokedKey = key;
-          this.spatialDock.toggleXRMenu(this.camera);
+          this.spatialDock.toggleXRMenu(this.camera, 'hand');
           this.audio.playButtonClick();
         }
         continue;
@@ -1465,9 +1778,9 @@ export class HandTrackingManager {
   _processControllers(dt) {
     this.camera.getWorldPosition(this._camPos);
 
-    // 1. Sync world positions & safety-check gamepad side-grip button (xr-standard buttons[1])
+    // 1. Sync world positions & safety-check gamepad side-grip button (ONLY for visibly tracked controllers!)
     for (const c of this.controllers) {
-      if (!c.isGamepadController) {
+      if (!c.isGamepadController || !c.tracked) {
         c.rayLine.visible = false;
         c.gripOrb.visible = false;
         c.cursorGroup.visible = false;
@@ -1498,7 +1811,9 @@ export class HandTrackingManager {
     const [c0, c1] = this.controllers;
     const bothCtrlZoom =
       c0?.isGamepadController &&
+      c0.tracked &&
       c1?.isGamepadController &&
+      c1.tracked &&
       c0.squeezing &&
       c1.squeezing &&
       c0.grabMode !== 'planet' &&
@@ -1552,7 +1867,7 @@ export class HandTrackingManager {
 
     // 3. Per-Controller Aim Laser, Reticle Cursor, Grab/Throw Follow & Thumbstick Zoom
     for (const c of this.controllers) {
-      if (!c.isGamepadController) continue;
+      if (!c.isGamepadController || !c.tracked) continue;
 
       const gp = c.inputSource?.gamepad;
       const stickY = gp && gp.axes && gp.axes.length >= 4 ? -gp.axes[3] : 0;

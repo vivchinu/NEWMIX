@@ -42,17 +42,20 @@ export class SpatialControlBar {
     this.texture.minFilter = THREE.LinearMipmapLinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
 
-    this.statusText = 'PRESS WRIST BUTTON OR CONTROLLER A/B/X/Y FOR MENU';
+    this.statusText = 'PRESS LEFT WRIST BUTTON OR CONTROLLER A/B/X/Y FOR MENU';
     this.isOpen = false;
     this.xrMenuOpen = false;
+    this.xrMenuAnchorMode = 'hand'; // 'hand' (strictly attached to left hand) | 'controller'
     this.desktopPreviewOpen = false;
     this.fade = 0;
     this.hasAnchored = false;
 
-    // Floating menu anchor position (set comfortably in front of user when opened)
+    // Floating menu anchor positions (controller mode = in front; hand mode = right on left hand!)
     this.cardAnchorPos = new THREE.Vector3(0, 1.38, -0.82);
+    this.handMenuWorldPos = new THREE.Vector3();
+    this.handMenuLostTime = 0;
 
-    // Tactile 3D Wrist Button state (attached smoothly to tracked hand's wrist in XR)
+    // Tactile 3D Wrist Button state (attached strictly to visible left hand in XR)
     this.wristButtonVisible = false;
     this.hasWristAnchored = false;
     this.wristButtonWorldPos = new THREE.Vector3();
@@ -549,42 +552,71 @@ export class SpatialControlBar {
   }
 
   /**
-   * Updates the 3D Wrist Button's live world position on the tracked hand's wrist.
+   * Updates the 3D Wrist Button and Hand-Anchored Menu world positions on the visible LEFT wrist.
+   * When visible === false (left hand hidden behind back or lost), BOTH immediately hide!
    */
-  setWristButtonPose({ visible, worldPos }) {
-    this.wristButtonVisible = !!visible;
-    if (visible && worldPos) {
-      this.wristButtonWorldPos.copy(worldPos);
+  setWristButtonPose({ visible, worldPos, handMenuPos }) {
+    const isVis = !!visible;
+    this.wristButtonVisible = isVis;
+    if (isVis) {
+      if (worldPos) this.wristButtonWorldPos.copy(worldPos);
+      if (handMenuPos) this.handMenuWorldPos.copy(handMenuPos);
+      this.handMenuLostTime = 0;
+    } else {
+      this.wristGroup.visible = false;
+      this.hasWristAnchored = false;
+      if (this.xrMenuOpen && this.xrMenuAnchorMode === 'hand') {
+        this.group.visible = false;
+        this.fade = 0;
+        this.hasAnchored = false;
+      }
     }
   }
 
   /**
-   * Opens or closes the Portrait Card Menu in XR (triggered by pressing Wrist Button OR Controller A/B/X/Y).
+   * Opens or closes the Portrait Card Menu in XR:
+   *  - anchorMode === 'hand' (Wrist Button): strictly requires visible left hand & attaches directly above it!
+   *  - anchorMode === 'controller' (A/B/X/Y): opens comfortably at arm's length in front of the viewer.
    */
-  setXRMenuOpen(open, camera = null) {
+  setXRMenuOpen(open, camera = null, anchorMode = 'hand') {
     const next = !!open;
-    if (this.xrMenuOpen === next) return this.xrMenuOpen;
-    this.xrMenuOpen = next;
-    if (next && camera) {
-      camera.getWorldPosition(this._tmpCamPos);
-      camera.getWorldDirection(this._tmpCamDir);
-      const horiz = this._tmpCamDir.clone();
-      horiz.y = 0;
-      if (horiz.lengthSq() < 0.001) horiz.set(0, 0, -1);
-      else horiz.normalize();
+    if (next && anchorMode === 'hand' && !this.wristButtonVisible) {
+      // Never allow a hand-mode menu to open while the left hand is hidden!
+      return false;
+    }
+    if (this.xrMenuOpen === next && (!next || this.xrMenuAnchorMode === anchorMode)) {
+      return this.xrMenuOpen;
+    }
 
-      // Anchor comfortably at arm's length right in front of the viewer so both hands are free!
-      this.cardAnchorPos.copy(this._tmpCamPos).addScaledVector(horiz, 0.78);
-      this.cardAnchorPos.y = THREE.MathUtils.clamp(this._tmpCamPos.y - 0.10, 1.02, 1.56);
-      this.hasAnchored = false;
+    this.xrMenuOpen = next;
+    this.handMenuLostTime = 0;
+
+    if (next) {
+      this.xrMenuAnchorMode = anchorMode;
+      if (anchorMode === 'hand') {
+        this.cardAnchorPos.copy(this.handMenuWorldPos);
+        this.hasAnchored = false;
+      } else if (camera) {
+        camera.getWorldPosition(this._tmpCamPos);
+        camera.getWorldDirection(this._tmpCamDir);
+        const horiz = this._tmpCamDir.clone();
+        horiz.y = 0;
+        if (horiz.lengthSq() < 0.001) horiz.set(0, 0, -1);
+        else horiz.normalize();
+
+        this.cardAnchorPos.copy(this._tmpCamPos).addScaledVector(horiz, 0.78);
+        this.cardAnchorPos.y = THREE.MathUtils.clamp(this._tmpCamPos.y - 0.10, 1.02, 1.56);
+        this.hasAnchored = false;
+      }
     }
     this._redrawWristButton();
     return this.xrMenuOpen;
   }
 
-  toggleXRMenu(camera = null) {
+  toggleXRMenu(camera = null, anchorMode = 'hand') {
     this.wristButtonPress = 1.0;
-    return this.setXRMenuOpen(!this.xrMenuOpen, camera);
+    // If switching from hand mode to controller mode (or vice versa) while already open, close cleanly first
+    return this.setXRMenuOpen(!this.xrMenuOpen, camera, anchorMode);
   }
 
   setDesktopPreviewOpen(open) {
@@ -653,7 +685,7 @@ export class SpatialControlBar {
    * Checks if the opposite hand's fingertip is pressing the 3D Wrist Button!
    */
   checkWristButtonPoke(tipWorldPos) {
-    if (!this.wristGroup.visible) return false;
+    if (!this.wristGroup.visible || !this.wristButtonVisible) return false;
     return tipWorldPos.distanceTo(this.wristButtonWorldPos) <= this.wristRadius * 1.68;
   }
 
@@ -686,12 +718,27 @@ export class SpatialControlBar {
     camera.getWorldPosition(this._tmpCamPos);
     camera.getWorldDirection(this._tmpCamDir);
 
-    // 1. Update wearable 3D Wrist Button (visible in XR whenever a bare hand is tracked)
+    // 1. Update wearable 3D Wrist Button (STRICTLY visible ONLY when left hand is visibly tracked in XR!)
     const showWrist = isInXR && this.wristButtonVisible;
     this.wristGroup.visible = showWrist;
     if (!showWrist) {
       this.hasWristAnchored = false;
+      if (isInXR && this.xrMenuOpen && this.xrMenuAnchorMode === 'hand') {
+        // Left hand hidden -> immediately hide hand-anchored menu and auto-close after 0.25s hidden!
+        this.group.visible = false;
+        this.isOpen = false;
+        this.fade = 0;
+        this.hasAnchored = false;
+        this.handMenuLostTime += dt;
+        if (this.handMenuLostTime > 0.25) {
+          this.xrMenuOpen = false;
+          this.handMenuLostTime = 0;
+          this._redrawWristButton();
+        }
+        return;
+      }
     } else {
+      this.handMenuLostTime = 0;
       if (!this.hasWristAnchored) {
         this.wristGroup.position.copy(this.wristButtonWorldPos);
         this.hasWristAnchored = true;
@@ -716,11 +763,13 @@ export class SpatialControlBar {
     }
 
     // 2. Update floating Portrait Card Menu
-    const shouldShow = isInXR ? this.xrMenuOpen : this.desktopPreviewOpen;
+    const shouldShow = isInXR
+      ? this.xrMenuOpen && (this.xrMenuAnchorMode === 'controller' || this.wristButtonVisible)
+      : this.desktopPreviewOpen;
     this.isOpen = shouldShow;
 
     const targetFade = shouldShow ? 1.0 : 0.0;
-    this.fade = THREE.MathUtils.lerp(this.fade, targetFade, Math.min(1, dt * 8.0));
+    this.fade = THREE.MathUtils.lerp(this.fade, targetFade, Math.min(1, dt * 10.0));
 
     const visible = this.fade > 0.015;
     this.group.visible = visible;
@@ -729,14 +778,27 @@ export class SpatialControlBar {
       return;
     }
 
+    let baseScale = 1.0;
     if (isInXR) {
-      if (!this.hasAnchored) {
-        this.group.position.copy(this.cardAnchorPos);
-        this.hasAnchored = true;
+      if (this.xrMenuAnchorMode === 'hand') {
+        // Strictly follow the user's visible left hand like a sleek wrist-mounted hologram card!
+        baseScale = 0.78;
+        if (!this.hasAnchored) {
+          this.group.position.copy(this.handMenuWorldPos);
+          this.hasAnchored = true;
+        } else {
+          this.group.position.lerp(this.handMenuWorldPos, Math.min(1, dt * 15.0));
+        }
       } else {
-        this.group.position.lerp(this.cardAnchorPos, Math.min(1, dt * 8.0));
+        // Controller mode (A/B/X/Y): anchored comfortably in front of viewer
+        if (!this.hasAnchored) {
+          this.group.position.copy(this.cardAnchorPos);
+          this.hasAnchored = true;
+        } else {
+          this.group.position.lerp(this.cardAnchorPos, Math.min(1, dt * 8.0));
+        }
+        this.group.position.y += Math.sin(elapsed * 1.4) * 0.0003;
       }
-      this.group.position.y += Math.sin(elapsed * 1.4) * 0.0003;
     } else {
       // Desktop preview: float cleanly to the right side of the Solar System
       this._tmpRight.crossVectors(this._tmpCamDir, this._tmpUp).normalize();
@@ -754,7 +816,7 @@ export class SpatialControlBar {
 
     this.group.lookAt(this._tmpCamPos);
 
-    const popScale = 0.86 + 0.14 * this.fade;
+    const popScale = baseScale * (0.86 + 0.14 * this.fade);
     this.group.scale.setScalar(popScale);
     this.cardMat.opacity = this.fade;
 

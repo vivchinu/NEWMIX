@@ -41,10 +41,10 @@ export const TUTORIAL_STEPS = [
   {
     id: 'lock_pause',
     number: 4,
-    title: 'Quick Menu: Wrist & Controller',
+    title: 'Quick Menu: Left Wrist & Controller',
     image: tutWristMenuImg,
     instruction:
-      'Hands: press the glowing MENU button on your wrist to open or close the Quick Controls card. Controllers: press A, B, X, or Y to toggle it.',
+      'Hands: tap the glowing MENU button on your left wrist to open the Quick Controls card right above your hand (it hides automatically when your hand leaves view). Controllers: press A, B, X, or Y.',
     accentHex: '#f4b860',
   },
 ];
