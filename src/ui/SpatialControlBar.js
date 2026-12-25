@@ -20,7 +20,7 @@ export class SpatialControlBar {
     this.scene.add(this.group);
 
     this.visibleInXR = true;
-    this.statusText = '2-HAND MID PINCH: ZOOM · THROW PLANET: OPEN UI · POINT & PINCH: CLICK UI';
+    this.statusText = 'HANDS OR CONTROLLERS · SIDE GRIP / PINCH TO GRAB & THROW · TRIGGER / PINCH TO CLICK UI';
 
     this.buttons = [
       { id: 'lock', label: 'UNLOCKED', active: false, accent: 'gold' },
@@ -36,77 +36,79 @@ export class SpatialControlBar {
   }
 
   _buildDock() {
-    const btnW = 0.104;
-    const btnH = 0.048;
-    const gap = 0.009;
+    const btnW = 0.118;
+    const btnH = 0.056;
+    const gap = 0.010;
     const totalW = this.buttons.length * btnW + (this.buttons.length - 1) * gap;
     const startX = -totalW / 2 + btnW / 2;
 
-    const backGeo = new THREE.PlaneGeometry(totalW + 0.044, 0.122);
+    const backGeo = new THREE.PlaneGeometry(totalW + 0.052, 0.144);
     this.backMat = new THREE.MeshBasicMaterial({
-      color: 0x070c17,
+      color: 0x050810,
       transparent: true,
-      opacity: 0.80,
+      opacity: 0.96,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     this.backMesh = new THREE.Mesh(backGeo, this.backMat);
-    this.backMesh.position.set(0, 0.014, -0.004);
+    this.backMesh.position.set(0, 0.016, -0.004);
     this.backMesh.userData = { kind: 'dockBody' };
     this.group.add(this.backMesh);
 
-    const bw = (totalW + 0.044) / 2;
-    const bh = 0.122 / 2;
+    const bw = (totalW + 0.052) / 2;
+    const bh = 0.144 / 2;
     const borderPts = [
-      new THREE.Vector3(-bw, 0.014 - bh, -0.002),
-      new THREE.Vector3(bw, 0.014 - bh, -0.002),
-      new THREE.Vector3(bw, 0.014 + bh, -0.002),
-      new THREE.Vector3(-bw, 0.014 + bh, -0.002),
+      new THREE.Vector3(-bw, 0.016 - bh, -0.002),
+      new THREE.Vector3(bw, 0.016 - bh, -0.002),
+      new THREE.Vector3(bw, 0.016 + bh, -0.002),
+      new THREE.Vector3(-bw, 0.016 + bh, -0.002),
     ];
     this.borderMat = new THREE.LineBasicMaterial({
-      color: 0x8cc9ff,
+      color: 0x9ed4ff,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.48,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(borderPts), this.borderMat));
 
     this.statusCanvas = document.createElement('canvas');
-    this.statusCanvas.width = 1120;
-    this.statusCanvas.height = 64;
+    this.statusCanvas.width = 1440;
+    this.statusCanvas.height = 72;
     this.statusCtx = this.statusCanvas.getContext('2d');
     this.statusTex = new THREE.CanvasTexture(this.statusCanvas);
     this.statusTex.colorSpace = THREE.SRGBColorSpace;
+    this.statusTex.anisotropy = 4;
     this.statusMat = new THREE.MeshBasicMaterial({
       map: this.statusTex,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.98,
       depthWrite: false,
     });
-    const statusMesh = new THREE.Mesh(new THREE.PlaneGeometry(totalW + 0.02, 0.032), this.statusMat);
-    statusMesh.position.set(0, 0.052, 0.001);
+    const statusMesh = new THREE.Mesh(new THREE.PlaneGeometry(totalW + 0.03, 0.042), this.statusMat);
+    statusMesh.position.set(0, 0.058, 0.002);
     this.group.add(statusMesh);
     this._redrawStatus();
 
     this.buttons.forEach((btn, i) => {
       const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 96;
+      canvas.width = 320;
+      canvas.height = 128;
       const ctx = canvas.getContext('2d');
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
 
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        opacity: 0.96,
+        opacity: 0.98,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
 
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(btnW, btnH), mat);
-      mesh.position.set(startX + i * (btnW + gap), -0.008, 0.006);
+      mesh.position.set(startX + i * (btnW + gap), -0.010, 0.006);
       mesh.userData = { kind: 'dockButton', buttonId: btn.id };
       this.group.add(mesh);
 
@@ -131,8 +133,8 @@ export class SpatialControlBar {
     const W = this.statusCanvas.width;
     const H = this.statusCanvas.height;
     ctx.clearRect(0, 0, W, H);
-    ctx.font = '600 22px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(205, 228, 255, 0.90)';
+    ctx.font = '700 28px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(this.statusText, W / 2, H / 2);
@@ -145,34 +147,34 @@ export class SpatialControlBar {
     const H = btn.canvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    const r = 18;
+    const r = 22;
     ctx.beginPath();
-    ctx.moveTo(r, 4);
-    ctx.arcTo(W - 4, 4, W - 4, H - 4, r);
-    ctx.arcTo(W - 4, H - 4, 4, H - 4, r);
-    ctx.arcTo(4, H - 4, 4, 4, r);
-    ctx.arcTo(4, 4, W - 4, 4, r);
+    ctx.moveTo(r, 5);
+    ctx.arcTo(W - 5, 5, W - 5, H - 5, r);
+    ctx.arcTo(W - 5, H - 5, 5, H - 5, r);
+    ctx.arcTo(5, H - 5, 5, 5, r);
+    ctx.arcTo(5, 5, W - 5, 5, r);
     ctx.closePath();
 
     const hovered = btn.hover > 0.25;
     if (btn.active) {
       if (btn.accent === 'gold') {
-        ctx.fillStyle = hovered ? 'rgba(244, 184, 96, 0.36)' : 'rgba(244, 184, 96, 0.24)';
-        ctx.strokeStyle = 'rgba(255, 212, 138, 0.88)';
+        ctx.fillStyle = hovered ? 'rgba(244, 184, 96, 0.44)' : 'rgba(244, 184, 96, 0.30)';
+        ctx.strokeStyle = 'rgba(255, 224, 158, 0.96)';
       } else {
-        ctx.fillStyle = hovered ? 'rgba(130, 200, 255, 0.34)' : 'rgba(110, 184, 255, 0.22)';
-        ctx.strokeStyle = 'rgba(155, 214, 255, 0.82)';
+        ctx.fillStyle = hovered ? 'rgba(130, 200, 255, 0.42)' : 'rgba(110, 184, 255, 0.28)';
+        ctx.strokeStyle = 'rgba(175, 224, 255, 0.92)';
       }
     } else {
-      ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.06)';
-      ctx.strokeStyle = hovered ? 'rgba(255, 224, 168, 0.78)' : 'rgba(255, 255, 255, 0.22)';
+      ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.10)';
+      ctx.strokeStyle = hovered ? 'rgba(255, 224, 168, 0.90)' : 'rgba(210, 230, 255, 0.42)';
     }
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.stroke();
 
-    ctx.font = '700 24px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#f5f9ff';
+    ctx.font = '700 32px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(btn.label, W / 2, H / 2 + 1);

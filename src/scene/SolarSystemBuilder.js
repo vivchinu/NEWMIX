@@ -911,14 +911,16 @@ export class SolarSystemManager {
 
     record.state = 'thrown';
     record.throwTimer = 0;
+    record.throwDuration = 0.56;
+    record.throwStartLocal = record.unit.position.clone();
     record.pokePulse = 1.0;
     this.selectedBodyId = record.id;
     this.focusedBodyId = record.id;
 
     // Give small rocky planets (Mercury, Mars, Venus, Earth) a crisp showcase boost while stuck
     // while preserving any larger user-chosen paused scale!
-    const desiredMinLocalR = 0.058 / Math.max(0.45, this.currentScale);
-    const minInspectScale = THREE.MathUtils.clamp(desiredMinLocalR / record.data.radius, 1.0, 2.35);
+    const desiredMinLocalR = 0.068 / Math.max(0.45, this.currentScale);
+    const minInspectScale = THREE.MathUtils.clamp(desiredMinLocalR / record.data.radius, 1.0, 2.5);
     record.stuckInspectScale = Math.max(record.targetPlanetScale || 1.0, minInspectScale);
     record.effectiveScale = record.stuckInspectScale;
 
@@ -928,29 +930,46 @@ export class SolarSystemManager {
       .clone()
       .applyQuaternion(invQuat)
       .divideScalar(Math.max(0.2, this.currentScale));
-    localVel.clampLength(0.42, 2.2);
+    localVel.clampLength(0.55, 2.8);
     record.throwVelocityLocal.copy(localVel);
 
-    // Compute dynamic side-by-side showcase coordinates:
-    //  - Planet sticks cleanly on the LEFT-HAND SIDE completely unoccluded
-    //  - Info Panel adapts dynamically on the RIGHT-HAND SIDE with zero overlap!
+    // Compute dynamic side-by-side showcase coordinates with satisfying FAR throw distance:
+    //  - Planet sails smoothly forward/outward away from the Solar System and sticks on the LEFT
+    //  - Big, ultra-readable NASA Info Panel opens dynamically on the RIGHT with zero overlap!
     const curWorld = new THREE.Vector3();
     record.mesh.getWorldPosition(curWorld);
-    const throwDir = worldVelocity.clone().normalize();
-    const travelDist = THREE.MathUtils.clamp(worldVelocity.length() * 0.22, 0.24, 0.52);
+    const speed = worldVelocity.length();
+    const throwDir = speed > 0.001 ? worldVelocity.clone().divideScalar(speed) : new THREE.Vector3(0, 0, -1);
+
+    // Let stronger throws sail genuinely far across the room (0.78m .. 1.85m outward!)
+    const travelDist = THREE.MathUtils.clamp(speed * 0.72, 0.78, 1.85);
     let pairCenter = curWorld.clone().addScaledVector(throwDir, travelDist);
     let viewRight = new THREE.Vector3(1, 0, 0);
+    let finalDist = 1.85;
 
     if (camera) {
       const camPos = new THREE.Vector3();
+      const camFwd = new THREE.Vector3();
       camera.getWorldPosition(camPos);
+      camera.getWorldDirection(camFwd);
+
+      // Gently guide sideways/backward flicks forward so the thrown planet always lands clearly in front of you
       const fromCam = pairCenter.clone().sub(camPos);
-      const dist = fromCam.length();
-      if (dist > 0.001) {
-        const clampedDist = THREE.MathUtils.clamp(dist, 0.96, 1.52);
-        pairCenter.copy(camPos).addScaledVector(fromCam.divideScalar(dist), clampedDist);
+      if (fromCam.dot(camFwd) < 0.35) {
+        pairCenter.copy(camPos).addScaledVector(camFwd, 1.75);
       }
-      pairCenter.y = THREE.MathUtils.clamp(pairCenter.y, 1.12, 1.58);
+
+      const vecFromCam = pairCenter.clone().sub(camPos);
+      const dist = vecFromCam.length();
+      if (dist > 0.001) {
+        // Satisfying far-room throw distance (1.52m .. 2.05m) cleanly clear of the orbital disc!
+        finalDist = THREE.MathUtils.clamp(dist, 1.52, 2.05);
+        pairCenter.copy(camPos).addScaledVector(vecFromCam.divideScalar(dist), finalDist);
+      }
+
+      // Sweet-spot elevation: cleanly above the Sun & orbital disc AND below the top HUD bar!
+      const minClearY = this.root.position.y + 0.38 * Math.max(0.85, Math.min(1.4, this.currentScale));
+      pairCenter.y = THREE.MathUtils.clamp(Math.max(pairCenter.y, minClearY), minClearY, minClearY + 0.36);
 
       const lookDir = pairCenter.clone().sub(camPos).normalize();
       viewRight.crossVectors(lookDir, new THREE.Vector3(0, 1, 0));
@@ -958,37 +977,24 @@ export class SolarSystemManager {
       else viewRight.normalize();
     }
 
-    // Offset stuck planet cleanly to the viewer's LEFT according to THIS planet's visual radius
+    // Offset stuck planet cleanly to the viewer's LEFT according to THIS planet's visual radius & panel width
     const planetVisualR = this.getPlanetVisualRadiusWorld(record);
-    const panelHalfWApprox = 0.34;
-    const leftShift = THREE.MathUtils.clamp(panelHalfWApprox * 0.62 + planetVisualR * 0.58 + 0.06, 0.26, 0.58);
+    const distScaleApprox = THREE.MathUtils.clamp(finalDist * 0.56, 0.96, 1.56);
+    const panelHalfWApprox = 0.47 * distScaleApprox;
+    const leftShift = THREE.MathUtils.clamp(panelHalfWApprox * 0.62 + planetVisualR * 0.62 + 0.08, 0.36, 0.80);
     const landingWorld = pairCenter.clone().addScaledVector(viewRight, -leftShift);
 
     const landingLocal = landingWorld.clone();
     this.root.worldToLocal(landingLocal);
     record.stuckLocalPos.copy(landingLocal);
+    record.throwArcHeight = THREE.MathUtils.clamp(
+      record.throwStartLocal.distanceTo(landingLocal) * 0.14,
+      0.05,
+      0.22
+    );
 
-    // Spawn dual concentric holographic throw-reveal burst rings
+    // Subtle single arrival pulse ripple (clean, unobtrusive)
     this.triggerPokeEffect(bodyId);
-    const r = record.data.radius;
-    const outerRingGeo = new THREE.RingGeometry(r * 1.45, r * 1.62, 56);
-    const outerRingMat = new THREE.MeshBasicMaterial({
-      color: 0xffdea3,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
-    record.unit.add(outerRing);
-    this.ripples.push({
-      mesh: outerRing,
-      mat: outerRingMat,
-      parent: record.unit,
-      age: 0,
-      duration: 0.95,
-    });
 
     return landingWorld;
   }
@@ -1312,12 +1318,17 @@ export class SolarSystemManager {
         record.slotMarker.rotation.z = elapsed * 1.5;
       } else if (record.state === 'thrown') {
         record.throwTimer += dt;
-        // Glide smoothly toward the comfortable landing spot and STICK there!
-        record.unit.position.lerp(record.stuckLocalPos, Math.min(1, dt * 7.5));
+        const dur = record.throwDuration || 0.56;
+        const t = THREE.MathUtils.clamp(record.throwTimer / dur, 0, 1);
+        const easeOut = 1 - Math.pow(1 - t, 3);
+        const startPos = record.throwStartLocal || record.unit.position;
+        record.unit.position.lerpVectors(startPos, record.stuckLocalPos, easeOut);
+        // Subtle natural upward ballistic arc as the planet sails outward across your room
+        record.unit.position.y += Math.sin(t * Math.PI) * (record.throwArcHeight || 0.12);
         this._updateTetherCurve(record);
         record.tetherMat.opacity = THREE.MathUtils.lerp(record.tetherMat.opacity, 0.8 * pFade, Math.min(1, dt * 12));
         record.slotMarkerMat.opacity = THREE.MathUtils.lerp(record.slotMarkerMat.opacity, 0.68 * pFade, Math.min(1, dt * 12));
-        if (record.throwTimer >= 0.42 || record.unit.position.distanceTo(record.stuckLocalPos) < 0.012) {
+        if (t >= 1) {
           record.unit.position.copy(record.stuckLocalPos);
           record.state = 'stuck';
         }

@@ -6,15 +6,14 @@ Live HTTPS URL: **https://vivchinu.github.io/NEWMIX/**
 
 ## Quest 3 Hand Tracking & Raycast Interactions
 
-| Gesture | Action |
+| Gesture / Controller | Action |
 | --- | --- |
-| **Two-Hand Middle Pinch** (Thumb + Middle Finger on **both hands**) | **Zoom In / Zoom Out** — pinch middle fingers on both hands and spread apart to zoom in, or bring hands together to zoom out. |
-| **Grab Planet & Throw Away** (Thumb + Index on Planet / Axis Poles) | **Throw-Only UI Showcase** — hold any planet cleanly without rotation and throw it away: the planet **sticks cleanly on the left-hand side** and the curved **3D NASA Observatory Panel** opens dynamically on the **right-hand side** with zero overlap (adapting automatically to any planet's size, rings, and scale). |
-| **Far-Distance Hand Raycasting** (Point hand at Panel or Dock + Index Pinch) | **Interact & Close from Far Away** — pointing your hand toward the 3D Info Panel or Control Dock projects a laser pointer and glowing cursor reticle from up to 8m away; pinch thumb + index to click **`✕ CLOSE`**, **`RETURN`**, **`OVERVIEW`**, **`SCIENCE`**, **`SIZE + / −`**, **`PHOTO`**, or dock controls. |
-| **Extended Index Fingertip Poke** | **Select & Ripple Only** — poking any planet triggers a ripple and selects it (for pause-mode sizing) without opening the Info Panel. |
-| **Pause → Select Planet → Resize** | Tap **PAUSE**, poke/select any planet, and tap **`SIZE +` / `SIZE −`** to resize each planet independently. |
-| **Lock / Unlock Solar System Area** | Grabbing while playing automatically locks the solar system's room area (golden perimeter ring); toggle **LOCKED / UNLOCKED** anytime via the button. |
-| **Splash Screen & Interactive Gesture Tutorial** | Launches with an atmospheric splash screen and a 4-step interactive tutorial (2D animated SVG on desktop + live animated curved 3D Tutorial Panel inside Quest 3 MR) illustrating each gesture and how it unfolds in Mixed Reality, with a one-tap **Skip Tutorial** / **Skip (Already Done)** button and automatic completion tracking. |
+| **Zoom In / Out** — Hands: Two-hand middle pinch · Controllers: Hold **both side grip buttons** & spread (or thumbstick) | Smoothly scales the entire Solar System from tabletop to room-scale. |
+| **Grab & Throw Planet** — Hands: Thumb + index pinch · Controllers: Hold **side grip button** (up close or via laser ray) & throw | Throws the planet smoothly forward across your room where it **sticks on the left** and opens the large, high-contrast **3D NASA Observatory Panel on the right** with zero overlap. |
+| **Point & Click UI (up to 8m)** — Hands: Point + pinch · Controllers: Aim laser + **front trigger** | Laser pointer + glowing reticle clicks **`✕ CLOSE`**, **`RETURN`**, **`OVERVIEW`**, **`SCIENCE`**, **`SIZE + / −`**, **`PHOTO`**, tutorial steps, and dock buttons from afar. |
+| **Select Planet Only** — Hands: Fingertip poke · Controllers: Aim + **front trigger** | Ripples and selects a planet (for pause-mode sizing) without opening the Info Panel. |
+| **Pause → Resize / Lock Room Area** | Grab open space (hand or side grip) to move when unlocked (auto-locks while playing; toggle **LOCKED / UNLOCKED** anytime). Tap **PAUSE**, select a planet, and tap **`SIZE +` / `SIZE −`**. |
+| **Splash Screen & Simple Visual Tutorial** | Opens with an atmospheric splash screen and a clean 4-step **Big Image + Instruction** tutorial (2D on desktop, curved 3D panel in Quest 3 MR) with **← Back**, **Next →**, and **Skip / Skip (Already Done)**. |
 
 ## Running Locally
 

@@ -5,7 +5,6 @@ import {
   TUTORIAL_STEPS,
   hasCompletedTutorialBefore,
   markTutorialCompleted,
-  getGestureSvgMarkup,
 } from './data/tutorialData.js';
 import { SpatialAudio } from './audio/SpatialAudio.js';
 import { CosmicEnvironment } from './scene/CosmicEnvironment.js';
@@ -120,7 +119,7 @@ class MixedRealitySolarApp {
         onHandStatus: (active) => {
           if (active) {
             this.spatialDock.setStatusText(
-              'HANDS ACTIVE · THROW PLANET: OPEN UI · POINT & PINCH: CLICK / CLOSE UI'
+              'HANDS OR CONTROLLERS ACTIVE · SIDE GRIP / PINCH: GRAB & THROW · TRIGGER / PINCH: CLICK UI'
             );
           }
         },
@@ -194,18 +193,14 @@ class MixedRealitySolarApp {
       btnReset: document.getElementById('btn-reset'),
       btnTutorial: document.getElementById('btn-tutorial'),
 
-      // Interactive 2D Tutorial Coach Card
+      // Simple Big-Image Tutorial Card
       tutorialCoach: document.getElementById('tutorial-coach'),
       tutStepLabel: document.getElementById('tut-step-label'),
       tutProgressBars: document.getElementById('tut-progress-bars'),
       btnTutSkipTop: document.getElementById('btn-tut-skip-top'),
+      tutImage: document.getElementById('tut-image'),
       tutTitle: document.getElementById('tut-title'),
-      tutDoneBadge: document.getElementById('tut-done-badge'),
-      tutGestureName: document.getElementById('tut-gesture-name'),
-      tutSvgStage: document.getElementById('tut-svg-stage'),
-      tutWhatToMake: document.getElementById('tut-what-to-make'),
-      tutHowItProceeds: document.getElementById('tut-how-it-proceeds'),
-      tutDesktopHint: document.getElementById('tut-desktop-hint'),
+      tutInstruction: document.getElementById('tut-instruction'),
       btnTutPrev: document.getElementById('btn-tut-prev'),
       btnTutSkip: document.getElementById('btn-tut-skip'),
       btnTutNext: document.getElementById('btn-tut-next'),
@@ -555,7 +550,6 @@ class MixedRealitySolarApp {
 
   _syncTutorialUI() {
     const step = TUTORIAL_STEPS[this.tutorialStepIndex];
-    const isDone = this.tutorialCompletedSteps.has(step.id);
     const isLast = this.tutorialStepIndex === TUTORIAL_STEPS.length - 1;
 
     // Sync desktop HUD toggle state & 3D Quest dock button state
@@ -570,22 +564,16 @@ class MixedRealitySolarApp {
       alreadyCompletedBefore: this.alreadyCompletedTutorial,
     });
 
-    // Sync 2D Desktop Tutorial Coach Card
+    // Sync 2D Desktop Simple Big-Image Tutorial Card
     this.ui.tutorialCoach.classList.toggle('hidden', !this.tutorialActive || this.isInXR);
     if (!this.tutorialActive) return;
 
-    this.ui.tutStepLabel.textContent = `STEP 0${step.number} / 0${TUTORIAL_STEPS.length}`;
+    this.ui.tutStepLabel.textContent = `${step.number} / ${TUTORIAL_STEPS.length}`;
     this.ui.tutTitle.textContent = step.title;
-    this.ui.tutGestureName.textContent = step.gestureName;
-    this.ui.tutWhatToMake.textContent = step.whatToMake;
-    this.ui.tutHowItProceeds.textContent = step.howItProceeds;
-    this.ui.tutDesktopHint.textContent = step.desktopHint;
-    this.ui.tutDoneBadge.classList.toggle('hidden', !isDone);
-
-    // Render animated hand-gesture SVG diagram
-    if (this.ui.tutSvgStage.dataset.gestureType !== step.gestureType) {
-      this.ui.tutSvgStage.dataset.gestureType = step.gestureType;
-      this.ui.tutSvgStage.innerHTML = getGestureSvgMarkup(step.gestureType);
+    this.ui.tutInstruction.textContent = step.instruction;
+    if (this.ui.tutImage.src !== step.image) {
+      this.ui.tutImage.src = step.image;
+      this.ui.tutImage.alt = step.title;
     }
 
     // Update progress bars
@@ -597,8 +585,8 @@ class MixedRealitySolarApp {
 
     // Update buttons & returning-user Skip copy
     this.ui.btnTutPrev.disabled = this.tutorialStepIndex === 0;
-    this.ui.btnTutNext.textContent = isLast ? 'Start Exploring ✓' : 'Next →';
-    this.ui.btnTutSkipTop.textContent = this.alreadyCompletedTutorial ? 'Skip (Done)' : 'Skip Tutorial';
+    this.ui.btnTutNext.textContent = isLast ? 'Start ✓' : 'Next →';
+    this.ui.btnTutSkipTop.textContent = this.alreadyCompletedTutorial ? 'Skip (Done)' : 'Skip';
     this.ui.btnTutSkip.textContent = this.alreadyCompletedTutorial ? 'Skip (Already Done)' : 'Skip';
   }
 

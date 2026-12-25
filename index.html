@@ -74,10 +74,10 @@
         <p class="splash-kicker">NASA ARCHIVE IMAGERY &nbsp;·&nbsp; META QUEST 3 MIXED REALITY</p>
         <h1 class="splash-title" id="splash-title">Solar System Observatory</h1>
         <p class="splash-subtitle">
-          Bring all eight planets and the Sun into your room with bare-hand tracking, two-hand middle-pinch scaling, and throw-to-inspect NASA telemetry.
+          Explore all eight planets and the Sun in your room using bare-hand tracking or Quest controllers — zoom, throw planets to inspect NASA data, and click floating panels from afar.
         </p>
 
-        <div class="splash-gesture-strip" aria-label="Mixed Reality Hand Gestures Overview">
+        <div class="splash-gesture-strip" aria-label="Mixed Reality Controls Overview">
           <div class="splash-gesture-item">
             <span class="sg-icon" aria-hidden="true">
               <svg viewBox="0 0 28 28" fill="none">
@@ -88,7 +88,7 @@
               </svg>
             </span>
             <div class="sg-text">
-              <span class="sg-name">2-Hand Mid Pinch</span>
+              <span class="sg-name">2-Hand / 2-Grip</span>
               <span class="sg-desc">Zoom scale in &amp; out</span>
             </div>
           </div>
@@ -117,7 +117,7 @@
             </span>
             <div class="sg-text">
               <span class="sg-name">Far-Distance Ray</span>
-              <span class="sg-desc">Point &amp; pinch to 8m</span>
+              <span class="sg-desc">Point &amp; click to 8m</span>
             </div>
           </div>
 
@@ -197,7 +197,7 @@
             <button id="btn-reset" class="cap-btn" type="button" title="Reset Scale, Sizes, Stuck Planets & Area Lock">
               Reset
             </button>
-            <button id="btn-tutorial" class="cap-btn" type="button" title="Open Interactive Hand-Gesture Tutorial">
+            <button id="btn-tutorial" class="cap-btn" type="button" title="Open Tutorial">
               Tutorial
             </button>
           </div>
@@ -205,41 +205,29 @@
       </header>
 
       <footer class="hud-bottom">
-        <!-- INTERACTIVE TUTORIAL COACH CARD (Desktop; in Quest 3 MR this runs in 3D SpatialTutorialPanel) -->
+        <!-- SIMPLE BIG-IMAGE TUTORIAL CARD (Desktop; in Quest 3 MR this runs in 3D SpatialTutorialPanel) -->
         <aside
           class="tutorial-coach hidden"
           id="tutorial-coach"
-          aria-label="Interactive Mixed Reality Gesture Tutorial"
+          aria-label="Mixed Reality Tutorial"
         >
           <div class="tut-head">
             <div class="tut-meta">
-              <span class="tut-step-label" id="tut-step-label">STEP 01 / 04</span>
+              <span class="tut-step-label" id="tut-step-label">1 / 4</span>
               <div class="tut-progress-bars" id="tut-progress-bars" aria-hidden="true"></div>
             </div>
             <button id="btn-tut-skip-top" class="tut-skip-link" type="button">
-              Skip Tutorial
+              Skip
             </button>
           </div>
 
-          <div class="tut-title-row">
-            <h3 class="tut-title" id="tut-title">Two-Hand Middle-Finger Pinch</h3>
-            <span class="tut-done-badge hidden" id="tut-done-badge">Done ✓</span>
+          <div class="tut-image-frame">
+            <img id="tut-image" class="tut-image" src="" alt="Mixed Reality gesture illustration" />
           </div>
 
-          <div class="tut-gesture-pill" id="tut-gesture-name">Both Hands: Thumb + Middle Finger</div>
-
-          <div class="tut-stage" id="tut-svg-stage"></div>
-
-          <div class="tut-instructions">
-            <div class="tut-block">
-              <span class="tut-label tut-label-gold">Gesture to Make</span>
-              <p class="tut-copy" id="tut-what-to-make"></p>
-            </div>
-            <div class="tut-block">
-              <span class="tut-label tut-label-ice">In Mixed Reality</span>
-              <p class="tut-copy" id="tut-how-it-proceeds"></p>
-            </div>
-            <p class="tut-desktop-hint" id="tut-desktop-hint"></p>
+          <div class="tut-body">
+            <h3 class="tut-title" id="tut-title">Zoom In &amp; Out</h3>
+            <p class="tut-instruction" id="tut-instruction"></p>
           </div>
 
           <div class="tut-footer">

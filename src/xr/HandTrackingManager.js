@@ -36,20 +36,29 @@ const ALL_JOINTS = [
   'pinky-finger-metacarpal', 'pinky-finger-proximal', 'pinky-finger-intermediate', 'pinky-finger-distal', 'pinky-finger-tip',
 ];
 
-const HAND_THROW_SPEED_THRESHOLD = 0.50;
-const CONTROLLER_THROW_SPEED_THRESHOLD = 0.56;
+const HAND_THROW_SPEED_THRESHOLD = 0.36;
+const CONTROLLER_THROW_SPEED_THRESHOLD = 0.36;
 
 /**
- * HandTrackingManager — Meta Quest 3 WebXR Hand Tracking + Far-Distance Hand Raycasting + Controller Fallback.
+ * HandTrackingManager — Meta Quest 3 WebXR Hand Tracking + Full Touch Plus Controller Parity.
  *
- * Interactions:
- *  1. TWO-HAND MIDDLE PINCH (both hands: thumb + middle) -> Zoom In / Zoom Out ONLY with both hands
- *  2. GRAB PLANET & THROW AWAY (thumb + index)           -> Steady grab (no rotation), auto-locks solar system while playing;
- *                                                           THROWING IT sticks planet on the LEFT & opens Info Panel on the RIGHT!
- *  3. FAR-DISTANCE HAND RAYCASTING (point + index pinch) -> Laser pointer + cursor reticle appears whenever pointing at the
- *                                                           Info Panel or 3D Control Dock from up to 8m away; pinch to click/close!
- *  4. EXTENDED INDEX FINGERTIP POKE                      -> Selects planet (for pause sizing) & ripples ONLY — does NOT open UI!
- *  5. FIST / OPEN-SPACE PINCH                            -> Moves Solar System when UNLOCKED (locks area on release while playing)
+ * Bare Hands & Controllers mirror each other 1-to-1:
+ *  1. ZOOM IN / OUT:
+ *     - Hands: Two-hand middle-finger pinch (both hands) & spread apart / together
+ *     - Controllers: Hold BOTH side grip buttons (squeeze) & spread apart / together (or thumbstick Y)
+ *  2. GRAB PLANET & THROW FAR:
+ *     - Hands: Thumb + index pinch on planet or polar axis -> throw away
+ *     - Controllers: Hold SIDE GRIP button (close-range OR aimed ray) -> throw away
+ *     - Thrown planet flies smoothly forward, sticks on LEFT, and opens readable NASA UI on RIGHT!
+ *  3. FAR-DISTANCE UI RAYCASTING (up to 8m):
+ *     - Hands: Point + thumb/index pinch (or close fingertip poke)
+ *     - Controllers: Aim laser + press FRONT TRIGGER (or close tip poke)
+ *  4. POKE / SELECT PLANET ONLY:
+ *     - Hands: Index fingertip poke -> ripple & select ONLY (never opens Info UI)
+ *     - Controllers: Aim + FRONT TRIGGER -> ripple & select ONLY (never opens Info UI)
+ *  5. MOVE & LOCK SOLAR SYSTEM:
+ *     - Hands: Fist or open-space pinch when UNLOCKED
+ *     - Controllers: Hold SIDE GRIP button in open space when UNLOCKED (auto-locks on release while playing)
  */
 export class HandTrackingManager {
   constructor(renderer, scene, camera, solarSystem, hologramPanel, spatialDock, audio, callbacks = {}) {
@@ -69,8 +78,15 @@ export class HandTrackingManager {
     this.raycaster.far = 8.0; // Comfortable far-distance raycasting across any room!
     this.tempMatrix = new THREE.Matrix4();
 
-    // Strictly two-hand middle-pinch zoom
+    // Two-hand middle-pinch zoom (hands)
     this.twoHandZoom = {
+      active: false,
+      initialDist: 0.25,
+      initialScale: 1.0,
+    };
+
+    // Two-controller side-grip zoom (mirrors two-hand middle-pinch zoom 1-to-1!)
+    this.twoControllerZoom = {
       active: false,
       initialDist: 0.25,
       initialScale: 1.0,
@@ -336,31 +352,84 @@ export class HandTrackingManager {
     const controller = this.renderer.xr.getController(index);
     this.scene.add(controller);
 
+    // Dynamic controller laser beam (shortens cleanly to exact surface hit point up to 8m!)
     const rayGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, 0, -4.0),
+      new THREE.Vector3(0, 0, -2.5),
     ]);
     const rayMat = new THREE.LineBasicMaterial({
       color: 0x8cc9ff,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const rayLine = new THREE.Line(rayGeo, rayMat);
+    rayLine.frustumCulled = false;
     rayLine.visible = false;
+    rayLine.renderOrder = 35;
     controller.add(rayLine);
+
+    // Subtle controller tip orb (glows warm solar gold while side grip button is held!)
+    const gripOrbMat = new THREE.MeshBasicMaterial({
+      color: 0x8cc9ff,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const gripOrb = new THREE.Mesh(new THREE.SphereGeometry(0.011, 14, 12), gripOrbMat);
+    gripOrb.visible = false;
+    gripOrb.renderOrder = 35;
+    controller.add(gripOrb);
+
+    // Glowing surface cursor reticle for controller aim (mirrors bare-hand raycast cursor!)
+    const cursorGroup = new THREE.Group();
+    cursorGroup.visible = false;
+    cursorGroup.renderOrder = 36;
+    const cursorRingMat = new THREE.MeshBasicMaterial({
+      color: 0x8cd2ff,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const cursorRing = new THREE.Mesh(new THREE.RingGeometry(0.008, 0.0145, 28), cursorRingMat);
+    cursorRing.renderOrder = 36;
+    const cursorCore = new THREE.Mesh(
+      new THREE.CircleGeometry(0.0048, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.96,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    cursorCore.renderOrder = 37;
+    cursorGroup.add(cursorRing, cursorCore);
+    this.scene.add(cursorGroup);
 
     const ctrlState = {
       index,
       controller,
       rayLine,
+      rayMat,
+      gripOrb,
+      gripOrbMat,
+      cursorGroup,
+      cursorRingMat,
       inputSource: null,
       isGamepadController: false,
       squeezing: false,
-      grabMode: 'none',
+      grabMode: 'none', // 'none' | 'planet' | 'system' | 'lockedWait' | 'zoom'
+      grabByRay: false,
+      grabRayDist: 1.0,
+      grabOffsetWorld: new THREE.Vector3(),
       grabbedPlanetId: null,
       prevPos: new THREE.Vector3(),
+      worldPos: new THREE.Vector3(),
       throwSamples: [],
     };
 
@@ -368,21 +437,29 @@ export class HandTrackingManager {
       ctrlState.inputSource = e.data;
       ctrlState.isGamepadController = !e.data?.hand;
       rayLine.visible = ctrlState.isGamepadController;
+      gripOrb.visible = ctrlState.isGamepadController;
+      if (ctrlState.isGamepadController) {
+        this.callbacks.onHandStatus?.(true);
+      }
     });
 
     controller.addEventListener('disconnected', () => {
       ctrlState.inputSource = null;
       ctrlState.isGamepadController = false;
+      ctrlState.squeezing = false;
       rayLine.visible = false;
+      gripOrb.visible = false;
+      cursorGroup.visible = false;
       if (ctrlState.grabbedPlanetId) {
         this.solarSystem.releasePlanet(ctrlState.grabbedPlanetId);
         ctrlState.grabbedPlanetId = null;
       }
       ctrlState.grabMode = 'none';
       ctrlState.throwSamples = [];
+      this._refreshSystemGrabFlag();
     });
 
-    // Handles BOTH Quest Touch Plus controller triggers AND Meta Quest native hand pinch selectstart!
+    // Handles BOTH Quest Touch Plus controller front triggers AND Meta Quest native hand pinch selectstart!
     controller.addEventListener('selectstart', () => {
       if (ctrlState.isGamepadController) {
         this._onControllerTrigger(ctrlState);
@@ -395,6 +472,7 @@ export class HandTrackingManager {
       }
     });
 
+    // Quest Touch Plus SIDE GRIP button -> Grab planet/system, Throw planet, or Two-Grip Zoom!
     controller.addEventListener('squeezestart', () => {
       if (!ctrlState.isGamepadController) return;
       this._onControllerSqueezeStart(ctrlState);
@@ -579,7 +657,7 @@ export class HandTrackingManager {
   _recordThrowSample(samples, worldPos) {
     const now = performance.now();
     samples.push({ t: now, pos: worldPos.clone() });
-    while (samples.length > 2 && now - samples[0].t > 140) {
+    while (samples.length > 2 && now - samples[0].t > 180) {
       samples.shift();
     }
   }
@@ -604,7 +682,7 @@ export class HandTrackingManager {
     for (let i = 1; i < samples.length; i++) {
       const a = samples[i - 1];
       const b = samples[i];
-      if (newest.t - b.t > 110) continue;
+      if (newest.t - b.t > 150) continue;
       const segDt = (b.t - a.t) / 1000;
       if (segDt < 0.008) continue;
       const v = b.pos.clone().sub(a.pos).divideScalar(segDt);
@@ -623,7 +701,7 @@ export class HandTrackingManager {
     const landingWorldPos = this.solarSystem.throwPlanet(bodyId, worldVelocity, this.camera);
     this.audio.playThrowReveal(rec.index);
     this.callbacks.onPlanetThrown?.(rec, landingWorldPos);
-    this._setStatus(`${rec.data.name.toUpperCase()} PINNED ON LEFT · POINT AT PANEL & PINCH TO CLOSE`);
+    this._setStatus(`${rec.data.name.toUpperCase()} PINNED ON LEFT · POINT AT PANEL & CLICK CLOSE`);
   }
 
   _notifyAreaLocked() {
@@ -631,10 +709,11 @@ export class HandTrackingManager {
     if (now - this.lastLockHintAt < 900) return;
     this.lastLockHintAt = now;
     this.solarSystem.pulseLockedFeedback();
-    this._setStatus('SOLAR SYSTEM AREA LOCKED · POINT AT UNLOCK TO MOVE');
+    this._setStatus('SOLAR SYSTEM AREA LOCKED · CLICK UNLOCK TO MOVE');
   }
 
   _getControllerHits(ctrlState) {
+    ctrlState.controller.updateMatrixWorld(true);
     this.tempMatrix.identity().extractRotation(ctrlState.controller.matrixWorld);
     this.raycaster.ray.origin.setFromMatrixPosition(ctrlState.controller.matrixWorld);
     this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(this.tempMatrix);
@@ -671,44 +750,93 @@ export class HandTrackingManager {
       this.spatialDock.triggerButton(buttonId);
       this.audio.playButtonClick();
     } else if (kind === 'planet' || kind === 'axis') {
-      // Poke/click planet selects & ripples ONLY — does NOT open Info UI (only throwing opens UI!)
+      // Trigger on a planet selects & ripples ONLY — does NOT open Info UI (only throwing opens UI!)
       this._triggerPlanetPokeSelectOnly(bodyId);
     }
   }
 
   _onControllerSqueezeStart(ctrlState) {
+    if (ctrlState.squeezing) return;
     ctrlState.squeezing = true;
+    ctrlState.controller.updateMatrixWorld(true);
     ctrlState.controller.getWorldPosition(ctrlState.prevPos);
+    ctrlState.worldPos.copy(ctrlState.prevPos);
     ctrlState.throwSamples = [];
-    this._recordThrowSample(ctrlState.throwSamples, ctrlState.prevPos);
 
-    const hits = this._getControllerHits(ctrlState);
-    const axisHit = hits.find((h) => h.object.userData?.kind === 'axis' || h.object.userData?.kind === 'planet');
-    if (axisHit && axisHit.object.userData.bodyId !== 'sun') {
-      const id = axisHit.object.userData.bodyId;
+    // Check if BOTH Quest controllers are now squeezing their side grip buttons (neither holding a planet) -> TWO-GRIP ZOOM!
+    const other = this.controllers.find((c) => c !== ctrlState && c.isGamepadController);
+    if (other && other.squeezing && other.grabMode !== 'planet') {
+      // Upgrade seamlessly into Two-Controller Side-Grip Zoom (mirrors Two-Hand Middle Pinch 1-to-1!)
+      other.grabMode = 'zoom';
+      ctrlState.grabMode = 'zoom';
+      this._refreshSystemGrabFlag();
+      return;
+    }
+
+    // Priority 1: Close-range physical reach grab on Planet / Axis Pole (just like bare hands!)
+    const reachR = 0.16 * Math.max(0.8, Math.min(1.6, this.solarSystem.currentScale));
+    const nearAxis = this.solarSystem.findNearestAxisHandle(ctrlState.worldPos, reachR);
+    const nearBody = !nearAxis ? this.solarSystem.findNearestBodyTouch(ctrlState.worldPos, 0.085) : null;
+    let chosen = nearAxis?.record || (nearBody && !nearBody.record.isStar ? nearBody.record : null);
+    let grabbedByRay = false;
+    let hitDist = 0.5;
+
+    // Priority 2: Aimed far-distance laser grab on Planet / Axis Pole!
+    if (!chosen) {
+      const hits = this._getControllerHits(ctrlState);
+      const targetHit = hits.find(
+        (h) => (h.object.userData?.kind === 'axis' || h.object.userData?.kind === 'planet') &&
+          h.object.userData.bodyId !== 'sun'
+      );
+      if (targetHit) {
+        chosen = this.solarSystem.getBodyById(targetHit.object.userData.bodyId);
+        grabbedByRay = true;
+        hitDist = THREE.MathUtils.clamp(targetHit.distance, 0.35, 3.6);
+      }
+    }
+
+    if (chosen && chosen.state !== 'grabbed') {
       ctrlState.grabMode = 'planet';
-      ctrlState.grabbedPlanetId = id;
-      this.solarSystem.selectBody(id);
-      this.solarSystem.grabPlanet(id);
+      ctrlState.grabbedPlanetId = chosen.id;
+      ctrlState.grabByRay = grabbedByRay;
+      ctrlState.grabRayDist = hitDist;
+
+      chosen.mesh.getWorldPosition(this._vA);
+      ctrlState.grabOffsetWorld.subVectors(this._vA, ctrlState.worldPos);
+      if (!grabbedByRay) {
+        ctrlState.grabOffsetWorld.clampLength(
+          0,
+          chosen.data.radius * this.solarSystem.currentScale * (chosen.currentPlanetScale || 1) * 1.25
+        );
+      }
+      this._recordThrowSample(ctrlState.throwSamples, this._vA);
+
+      this.solarSystem.selectBody(chosen.id);
+      this.solarSystem.grabPlanet(chosen.id);
       if (!this.solarSystem.orbitsPaused) {
         this.callbacks.onAutoLockArea?.();
       }
       this.audio.playGrab(true);
-      this._setStatus(`HOLDING ${id.toUpperCase()} — THROW IT AWAY TO OPEN NASA UI`);
-    } else {
-      if (this.solarSystem.areaLocked) {
-        this._notifyAreaLocked();
-        return;
-      }
-      ctrlState.grabMode = 'system';
-      this.solarSystem.systemGrabbed = true;
-      this.audio.playGrab(false);
-      this._setStatus('MOVING SOLAR SYSTEM IN YOUR ROOM');
+      this._setStatus(`HOLDING ${chosen.data.name.toUpperCase()} — THROW IT AWAY TO OPEN NASA UI`);
+      return;
     }
+
+    // Priority 3: Grab open space to move Solar System (when UNLOCKED) or standby for 2-grip zoom (when LOCKED)
+    if (this.solarSystem.areaLocked) {
+      ctrlState.grabMode = 'lockedWait';
+      return;
+    }
+
+    ctrlState.grabMode = 'system';
+    this._refreshSystemGrabFlag();
+    this.audio.playGrab(false);
+    this._setStatus('MOVING SOLAR SYSTEM — RELEASE WHILE PLAYING TO LOCK AREA');
   }
 
   _onControllerSqueezeEnd(ctrlState) {
+    if (!ctrlState.squeezing && ctrlState.grabMode === 'none') return;
     ctrlState.squeezing = false;
+
     if (ctrlState.grabMode === 'planet' && ctrlState.grabbedPlanetId) {
       const vel = this._computeThrowVelocity(ctrlState.throwSamples);
       if (vel.length() >= CONTROLLER_THROW_SPEED_THRESHOLD) {
@@ -716,17 +844,32 @@ export class HandTrackingManager {
       } else {
         this.solarSystem.releasePlanet(ctrlState.grabbedPlanetId);
         this.audio.playRelease();
+        this._setStatus('PLANET RETURNING TO ORBIT · FLICK & RELEASE SIDE GRIP TO THROW');
       }
       ctrlState.grabbedPlanetId = null;
     } else if (ctrlState.grabMode === 'system') {
-      this.solarSystem.systemGrabbed = false;
+      ctrlState.grabMode = 'none';
+      this._refreshSystemGrabFlag();
       this.audio.playRelease();
       if (!this.solarSystem.orbitsPaused) {
         this.callbacks.onAutoLockArea?.();
       }
+    } else if (ctrlState.grabMode === 'lockedWait') {
+      // Single grip squeezed & released while locked without engaging two-grip zoom -> inform user cleanly
+      this._notifyAreaLocked();
+    } else if (ctrlState.grabMode === 'zoom') {
+      // End two-controller zoom cleanly
+      this.twoControllerZoom.active = false;
+      const other = this.controllers.find((c) => c !== ctrlState);
+      if (other && other.grabMode === 'zoom') {
+        other.grabMode = 'none';
+      }
     }
+
     ctrlState.grabMode = 'none';
+    ctrlState.grabByRay = false;
     ctrlState.throwSamples = [];
+    this._refreshSystemGrabFlag();
   }
 
   /**
@@ -935,6 +1078,11 @@ export class HandTrackingManager {
         h.handRayLine.visible = false;
         h.handCursorGroup.visible = false;
       }
+      for (const c of this.controllers) {
+        c.rayLine.visible = false;
+        c.gripOrb.visible = false;
+        c.cursorGroup.visible = false;
+      }
       return;
     }
 
@@ -942,19 +1090,19 @@ export class HandTrackingManager {
       this._sampleHand(h, dt);
     }
 
-    // 1. Two-hand middle-pinch zoom ONLY
+    // 1. Two-hand middle-pinch zoom (hands)
     this._processTwoHandMiddlePinchZoom();
 
-    // 2. Far-distance Hand Raycasting against 3D Info Panel & 3D Control Dock (runs BEFORE grabs!)
+    // 2. Far-distance Hand Raycasting against 3D Tutorial, Info Panel & 3D Control Dock (runs BEFORE grabs!)
     this._processHandRaycasting();
 
-    // 3. Planet & Solar System Grabs (skipped cleanly if pinch was consumed by raycast UI!)
+    // 3. Planet & Solar System Grabs (hands)
     this._processGrabs();
 
-    // 4. Close-range direct fingertip pokes (buttons + planet select-only ripple)
+    // 4. Close-range direct fingertip pokes (hands)
     this._processPokes();
 
-    // 5. Quest Touch Plus controller support
+    // 5. Full Quest Touch Plus Controller parity (side grip = grab/throw/two-grip zoom, trigger = raycast UI / select)
     this._processControllers(dt);
   }
 
@@ -994,8 +1142,10 @@ export class HandTrackingManager {
     }
 
     this.twoHandZoom.active = false;
-    this.zoomBeam.visible = false;
-    this.scaleSprite.visible = false;
+    if (!this.twoControllerZoom.active) {
+      this.zoomBeam.visible = false;
+      this.scaleSprite.visible = false;
+    }
   }
 
   _processGrabs() {
@@ -1221,62 +1371,204 @@ export class HandTrackingManager {
   }
 
   _processControllers(dt) {
+    this.camera.getWorldPosition(this._camPos);
+
+    // 1. Sync world positions & safety-check gamepad side-grip button (xr-standard buttons[1])
+    for (const c of this.controllers) {
+      if (!c.isGamepadController) {
+        c.rayLine.visible = false;
+        c.gripOrb.visible = false;
+        c.cursorGroup.visible = false;
+        continue;
+      }
+
+      c.controller.updateMatrixWorld(true);
+      c.controller.getWorldPosition(c.worldPos);
+      c.gripOrb.visible = true;
+
+      const gp = c.inputSource?.gamepad;
+      const gripBtn = gp?.buttons?.[1];
+      if (gripBtn) {
+        const pressed = gripBtn.pressed || gripBtn.value > 0.65;
+        if (pressed && !c.squeezing) {
+          this._onControllerSqueezeStart(c);
+        } else if (!pressed && c.squeezing && gripBtn.value < 0.25) {
+          this._onControllerSqueezeEnd(c);
+        }
+      }
+
+      // Highlight controller grip orb in warm gold while holding side grip button
+      c.gripOrbMat.color.setHex(c.squeezing ? 0xffda8e : 0x8cc9ff);
+      c.gripOrb.scale.setScalar(c.squeezing ? 1.45 : 1.0);
+    }
+
+    // 2. Two-Controller Side-Grip Zoom (mirrors Two-Hand Middle-Pinch Zoom 1-to-1!)
+    const [c0, c1] = this.controllers;
+    const bothCtrlZoom =
+      c0?.isGamepadController &&
+      c1?.isGamepadController &&
+      c0.squeezing &&
+      c1.squeezing &&
+      c0.grabMode !== 'planet' &&
+      c1.grabMode !== 'planet';
+
+    if (bothCtrlZoom) {
+      c0.grabMode = 'zoom';
+      c1.grabMode = 'zoom';
+      this._refreshSystemGrabFlag();
+
+      const dist = Math.max(0.06, c0.worldPos.distanceTo(c1.worldPos));
+      if (!this.twoControllerZoom.active) {
+        this.twoControllerZoom.active = true;
+        this.twoControllerZoom.initialDist = dist;
+        this.twoControllerZoom.initialScale = this.solarSystem.targetScale;
+        this.audio.playGrab(false);
+      }
+
+      const ratio = dist / Math.max(0.06, this.twoControllerZoom.initialDist);
+      const newScale = this.solarSystem.setTargetScale(this.twoControllerZoom.initialScale * ratio);
+      this.audio.playZoomPulse(this.solarSystem.getNormalizedScale());
+      this.callbacks.onTwoHandZoom?.(newScale);
+
+      const posAttr = this.zoomBeam.geometry.attributes.position;
+      posAttr.setXYZ(0, c0.worldPos.x, c0.worldPos.y, c0.worldPos.z);
+      posAttr.setXYZ(1, c1.worldPos.x, c1.worldPos.y, c1.worldPos.z);
+      posAttr.needsUpdate = true;
+      this.zoomBeam.visible = true;
+      this.zoomBeamMat.opacity = 0.90;
+
+      this._vA.copy(c0.worldPos).add(c1.worldPos).multiplyScalar(0.5);
+      this._updateScaleBadge(newScale, this._vA, true);
+      this._setStatus(`TWO-GRIP CONTROLLER ZOOM  ·  ${newScale.toFixed(2)}×`);
+
+      c0.rayLine.visible = false;
+      c1.rayLine.visible = false;
+      c0.cursorGroup.visible = false;
+      c1.cursorGroup.visible = false;
+      c0.prevPos.copy(c0.worldPos);
+      c1.prevPos.copy(c1.worldPos);
+      return;
+    }
+
+    if (this.twoControllerZoom.active) {
+      this.twoControllerZoom.active = false;
+      if (!this.twoHandZoom.active) {
+        this.zoomBeam.visible = false;
+        this.scaleSprite.visible = false;
+      }
+    }
+
+    // 3. Per-Controller Aim Laser, Reticle Cursor, Grab/Throw Follow & Thumbstick Zoom
     for (const c of this.controllers) {
       if (!c.isGamepadController) continue;
 
-      const hits = this._getControllerHits(c);
-      if (hits.length) {
-        const btnHit = hits.find(
-          (h) =>
-            h.object.userData?.kind === 'tutorialButton' ||
-            h.object.userData?.kind === 'panelButton' ||
-            h.object.userData?.kind === 'dockButton'
-        );
-        const u = (btnHit || hits[0]).object.userData;
-        if (u?.kind === 'tutorialButton' && this.spatialTutorial) {
-          this.spatialTutorial.setButtonHover(u.buttonId);
-        } else if (u?.kind === 'panelButton') {
-          this.hologramPanel.setButtonHover(u.buttonId);
-        } else if (u?.kind === 'dockButton') {
-          this.spatialDock.setButtonHover(u.buttonId);
-        } else if (u?.kind === 'axis') {
-          const r = this.solarSystem.getBodyById(u.bodyId);
-          if (r) r.axisHoverLevel = 1.0;
-        } else if (u?.kind === 'planet') {
-          const r = this.solarSystem.getBodyById(u.bodyId);
-          if (r) r.hoverLevel = 1.0;
-        }
-      }
-
       const gp = c.inputSource?.gamepad;
-      if (gp && gp.axes && gp.axes.length >= 4) {
-        const stickY = -gp.axes[3];
-        if (Math.abs(stickY) > 0.18) {
-          const next = this.solarSystem.targetScale * (1 + stickY * dt * 1.4);
-          this.solarSystem.setTargetScale(next);
-          this.audio.playZoomPulse(this.solarSystem.getNormalizedScale());
+      const stickY = gp && gp.axes && gp.axes.length >= 4 ? -gp.axes[3] : 0;
+
+      // Dynamic laser pointer + glowing surface cursor reticle (hidden while holding a planet close-up)
+      if (c.grabMode === 'none' || c.grabMode === 'lockedWait') {
+        c.rayLine.visible = true;
+        const hits = this._getControllerHits(c);
+        const rayPosAttr = c.rayLine.geometry.attributes.position;
+
+        if (hits.length) {
+          const btnHit = hits.find(
+            (h) =>
+              h.object.userData?.kind === 'tutorialButton' ||
+              h.object.userData?.kind === 'panelButton' ||
+              h.object.userData?.kind === 'dockButton'
+          );
+          const primaryHit = btnHit || hits[0];
+          const u = primaryHit.object.userData;
+          const hitDist = Math.min(8.0, Math.max(0.05, primaryHit.distance));
+
+          // Trim laser beam precisely to surface hit point
+          rayPosAttr.setXYZ(1, 0, 0, -hitDist);
+          rayPosAttr.needsUpdate = true;
+
+          // Position glowing cursor reticle proud of the surface facing viewer
+          this._vC.subVectors(this._camPos, primaryHit.point).normalize();
+          c.cursorGroup.position.copy(primaryHit.point).addScaledVector(this._vC, 0.005);
+          c.cursorGroup.lookAt(this._camPos);
+          c.cursorGroup.visible = true;
+
+          const isHighlight =
+            u?.kind === 'tutorialButton' ||
+            u?.kind === 'panelButton' ||
+            u?.kind === 'dockButton' ||
+            u?.kind === 'axis' ||
+            u?.kind === 'planet';
+
+          if (u?.kind === 'tutorialButton' && this.spatialTutorial) {
+            this.spatialTutorial.setButtonHover(u.buttonId);
+          } else if (u?.kind === 'panelButton') {
+            this.hologramPanel.setButtonHover(u.buttonId);
+          } else if (u?.kind === 'dockButton') {
+            this.spatialDock.setButtonHover(u.buttonId);
+          } else if (u?.kind === 'axis') {
+            const r = this.solarSystem.getBodyById(u.bodyId);
+            if (r) r.axisHoverLevel = 1.0;
+          } else if (u?.kind === 'planet') {
+            const r = this.solarSystem.getBodyById(u.bodyId);
+            if (r) {
+              r.hoverLevel = 1.0;
+              r.axisHoverLevel = 0.65;
+            }
+          }
+
+          c.rayMat.color.setHex(isHighlight ? 0xffda8e : 0x7cc6ff);
+          c.cursorRingMat.color.setHex(isHighlight ? 0xffda8e : 0x8cd2ff);
+          c.cursorGroup.scale.setScalar(isHighlight ? 1.35 : 1.0);
+        } else {
+          rayPosAttr.setXYZ(1, 0, 0, -2.2);
+          rayPosAttr.needsUpdate = true;
+          c.rayMat.color.setHex(0x8cc9ff);
+          c.cursorGroup.visible = false;
+        }
+      } else {
+        c.cursorGroup.visible = false;
+        c.rayLine.visible = c.grabMode === 'planet' && c.grabByRay;
+        if (c.rayLine.visible) {
+          const rayPosAttr = c.rayLine.geometry.attributes.position;
+          rayPosAttr.setXYZ(1, 0, 0, -c.grabRayDist);
+          rayPosAttr.needsUpdate = true;
+          c.rayMat.color.setHex(0xffda8e);
         }
       }
 
-      if (c.squeezing && c.grabMode !== 'none') {
-        const curPos = this._vA;
-        c.controller.getWorldPosition(curPos);
-        const deltaPos = this._vB.subVectors(curPos, c.prevPos);
-
-        if (c.grabMode === 'system' && !this.solarSystem.areaLocked) {
-          this.solarSystem.root.position.add(deltaPos);
-        } else if (c.grabMode === 'planet' && c.grabbedPlanetId) {
-          const rec = this.solarSystem.getBodyById(c.grabbedPlanetId);
-          if (rec) {
-            rec.mesh.getWorldPosition(this._vC);
-            this._vC.add(deltaPos);
+      // Active Side-Grip Grab Tracking (zero rotation, exact mirror of hand tracking!)
+      if (c.squeezing && c.grabMode === 'system' && !this.solarSystem.areaLocked) {
+        const deltaPos = this._vB.subVectors(c.worldPos, c.prevPos);
+        this.solarSystem.root.position.add(deltaPos);
+      } else if (c.squeezing && c.grabMode === 'planet' && c.grabbedPlanetId) {
+        const rec = this.solarSystem.getBodyById(c.grabbedPlanetId);
+        if (rec) {
+          if (c.grabByRay) {
+            // Allow thumbstick Y to push/pull a ray-grabbed planet further or closer while holding!
+            if (Math.abs(stickY) > 0.18) {
+              c.grabRayDist = THREE.MathUtils.clamp(c.grabRayDist + stickY * dt * 1.6, 0.35, 3.6);
+            }
+            this.tempMatrix.identity().extractRotation(c.controller.matrixWorld);
+            this._rayDir.set(0, 0, -1).applyMatrix4(this.tempMatrix).normalize();
+            this._vC.copy(c.worldPos).addScaledVector(this._rayDir, c.grabRayDist);
             this.solarSystem.updateGrabbedPlanetWorld(c.grabbedPlanetId, this._vC);
-            this._recordThrowSample(c.throwSamples, curPos);
+            this._recordThrowSample(c.throwSamples, this._vC);
+          } else {
+            // Direct close-range physical grab (1:1 with controller tip, exact mirror of hand!)
+            this._vC.copy(c.worldPos).add(c.grabOffsetWorld);
+            this.solarSystem.updateGrabbedPlanetWorld(c.grabbedPlanetId, this._vC);
+            this._recordThrowSample(c.throwSamples, this._vC);
           }
         }
-
-        c.prevPos.copy(curPos);
+      } else if (Math.abs(stickY) > 0.18) {
+        // Thumbstick Y zoom when not holding a ray-grabbed planet
+        const next = this.solarSystem.targetScale * (1 + stickY * dt * 1.4);
+        this.solarSystem.setTargetScale(next);
+        this.audio.playZoomPulse(this.solarSystem.getNormalizedScale());
+        this.callbacks.onTwoHandZoom?.(next);
       }
+
+      c.prevPos.copy(c.worldPos);
     }
   }
 }

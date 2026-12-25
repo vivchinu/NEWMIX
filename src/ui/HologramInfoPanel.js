@@ -120,19 +120,22 @@ export class HologramInfoPanel {
     this.group.visible = false;
     this.scene.add(this.group);
 
-    this.width = 0.68;
-    this.height = 0.43;
-    this.curveRadius = 1.65;
+    // Larger, high-clarity Quest 3 spatial observatory dimensions (exact 2000 px/m isotropic resolution!)
+    this.width = 0.94;
+    this.height = 0.60;
+    this.curveRadius = 2.05;
 
-    // Ultra-crisp canvas texture for stereo Quest 3 legibility
+    // Ultra-crisp high-res canvas texture for effortless Quest 3 stereo legibility
     this.canvas = document.createElement('canvas');
-    this.canvas.width = 1360;
-    this.canvas.height = 860;
+    this.canvas.width = 1880;
+    this.canvas.height = 1200;
     this.ctx = this.canvas.getContext('2d');
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.anisotropy = 4;
+    this.texture.anisotropy = 8;
+    this.texture.minFilter = THREE.LinearMipmapLinearFilter;
+    this.texture.magFilter = THREE.LinearFilter;
 
     this._buildCurvedGlassLayers();
     this._buildMiniaturePlanetBadge();
@@ -385,19 +388,24 @@ export class HologramInfoPanel {
   }
 
   _buildButtons() {
-    // 6 bottom spatial buttons + prominent top-right ✕ CLOSE button for effortless far-distance raycast closing!
-    const defs = [
-      { id: 'close_top', label: '✕ CLOSE', x: 0.270, y: 0.165, w: 0.104, h: 0.048 },
-      { id: 'tab_overview', label: 'OVERVIEW', x: -0.246, y: -0.175, w: 0.106, h: 0.046 },
-      { id: 'tab_science', label: 'SCIENCE', x: -0.132, y: -0.175, w: 0.100, h: 0.046 },
-      { id: 'size_down', label: 'SIZE −', x: -0.028, y: -0.175, w: 0.088, h: 0.046 },
-      { id: 'size_up', label: 'SIZE +', x: 0.068, y: -0.175, w: 0.088, h: 0.046 },
-      { id: 'next_photo', label: 'PHOTO', x: 0.168, y: -0.175, w: 0.092, h: 0.046 },
-      { id: 'close', label: 'RETURN', x: 0.266, y: -0.175, w: 0.090, h: 0.046 },
+    // 6 bottom spatial buttons + prominent top-right ✕ CLOSE button mapped 1:1 from 1880×1200 canvas pixels
+    const pixelDefs = [
+      { id: 'close_top', label: '✕ CLOSE', px: 1554, py: 36, pw: 274, ph: 82 },
+      { id: 'tab_overview', label: 'OVERVIEW', px: 52, py: 1082, pw: 282, ph: 84 },
+      { id: 'tab_science', label: 'SCIENCE', px: 352, py: 1082, pw: 282, ph: 84 },
+      { id: 'size_down', label: 'SIZE −', px: 652, py: 1082, pw: 256, ph: 84 },
+      { id: 'size_up', label: 'SIZE +', px: 926, py: 1082, pw: 256, ph: 84 },
+      { id: 'next_photo', label: 'PHOTO', px: 1200, py: 1082, pw: 292, ph: 84 },
+      { id: 'close', label: 'RETURN', px: 1510, py: 1082, pw: 318, ph: 84 },
     ];
 
     this.buttons = [];
-    for (const d of defs) {
+    for (const d of pixelDefs) {
+      const x = ((d.px + d.pw / 2) / this.canvas.width - 0.5) * this.width;
+      const y = (0.5 - (d.py + d.ph / 2) / this.canvas.height) * this.height;
+      const w = (d.pw / this.canvas.width) * this.width;
+      const h = (d.ph / this.canvas.height) * this.height;
+
       const isClose = d.id === 'close' || d.id === 'close_top';
       const mat = new THREE.MeshBasicMaterial({
         color: isClose
@@ -411,17 +419,21 @@ export class HologramInfoPanel {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      // Slightly generous raycast target padding (+1cm) so far-away hand pointing feels effortless
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w + 0.01, d.h + 0.014), mat);
-      const bz = this._curveZ(d.x) + 0.012;
-      mesh.position.set(d.x, d.y, bz);
-      mesh.rotation.y = -Math.asin(THREE.MathUtils.clamp(d.x / this.curveRadius, -0.5, 0.5));
+      // Generous raycast padding (+1.4cm) so far-away hand & controller pointing feels effortless
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.014, h + 0.018), mat);
+      const bz = this._curveZ(x) + 0.014;
+      mesh.position.set(x, y, bz);
+      mesh.rotation.y = -Math.asin(THREE.MathUtils.clamp(x / this.curveRadius, -0.5, 0.5));
       mesh.renderOrder = 29;
       mesh.userData = { kind: 'panelButton', buttonId: d.id };
       this.group.add(mesh);
 
       this.buttons.push({
         ...d,
+        x,
+        y,
+        w,
+        h,
         baseZ: bz,
         mesh,
         mat,
@@ -635,95 +647,75 @@ export class HologramInfoPanel {
 
   _redrawCanvas(img, photo) {
     const ctx = this.ctx;
-    const W = this.canvas.width;
-    const H = this.canvas.height;
+    const W = this.canvas.width;   // 1880
+    const H = this.canvas.height;  // 1200
     const data = this.activeRecord.data;
-    const accent = data.accentHex || '#7cc8ff';
+    const accent = data.accentHex || '#8cd2ff';
     const science = SCIENCE_PROFILES[data.id] || SCIENCE_PROFILES.earth;
 
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Deep observatory glass slate with subtle radial warmth
-    this._roundRect(ctx, 12, 12, W - 24, H - 24, 34);
-    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-    bgGrad.addColorStop(0, 'rgba(7, 11, 21, 0.96)');
-    bgGrad.addColorStop(0.55, 'rgba(6, 10, 19, 0.94)');
-    bgGrad.addColorStop(1, 'rgba(9, 15, 28, 0.96)');
-    ctx.fillStyle = bgGrad;
+    // 1. Nearly opaque high-contrast obsidian slate so Quest 3 room light NEVER washes out text
+    this._roundRect(ctx, 14, 14, W - 28, H - 28, 36);
+    ctx.fillStyle = 'rgba(5, 8, 16, 0.985)';
     ctx.fill();
 
-    // Subtle atmospheric radial bloom behind the title & planet orb
-    const bloom = ctx.createRadialGradient(W - 140, 115, 10, W - 140, 115, 340);
-    bloom.addColorStop(0, this._hexAlpha(accent, 0.22));
+    // Subtle radial warmth top-left behind title
+    const bloom = ctx.createRadialGradient(340, 110, 20, 340, 110, 520);
+    bloom.addColorStop(0, this._hexAlpha(accent, 0.16));
     bloom.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = bloom;
-    this._roundRect(ctx, 12, 12, W - 24, H - 24, 34);
+    this._roundRect(ctx, 14, 14, W - 28, H - 28, 36);
     ctx.fill();
 
-    // Precision outer hairline glass border
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(220, 236, 255, 0.20)';
-    this._roundRect(ctx, 12, 12, W - 24, H - 24, 34);
+    // Crisp outer glass border
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = 'rgba(220, 238, 255, 0.34)';
+    this._roundRect(ctx, 14, 14, W - 28, H - 28, 36);
     ctx.stroke();
 
-    // Subtle coordinate scale ticks along top & bottom inner rails
-    ctx.strokeStyle = 'rgba(200, 224, 255, 0.16)';
-    ctx.lineWidth = 1.5;
-    for (let tx = 80; tx <= W - 80; tx += 40) {
-      const len = tx % 160 === 0 ? 10 : 5;
-      ctx.beginPath();
-      ctx.moveTo(tx, 14);
-      ctx.lineTo(tx, 14 + len);
-      ctx.moveTo(tx, H - 14);
-      ctx.lineTo(tx, H - 14 - len);
-      ctx.stroke();
-    }
-
-    // 2. HEADER AREA
-    // Accent marker pill + NASA Observatory badge
+    // 2. HEADER AREA (Big, effortless to read from 2+ meters away!)
     ctx.fillStyle = accent;
-    this._roundRect(ctx, 48, 44, 64, 6, 3);
+    this._roundRect(ctx, 52, 46, 54, 8, 4);
     ctx.fill();
 
-    ctx.font = '600 19px "JetBrains Mono", monospace';
-    ctx.fillStyle = accent;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '700 24px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffd98e';
     const pScale = this.activeRecord?.targetPlanetScale || 1.0;
     const scaleTag = Math.abs(pScale - 1.0) > 0.02 ? `  ·  SIZE ${pScale.toFixed(2)}×` : '';
-    const sourceBadge = this.openedByThrow ? 'PINNED IN SPACE · THROW INSPECT' : 'NASA DEEP SPACE OBSERVATORY';
-    ctx.fillText(`${sourceBadge}  ·  ${(data.nasaMission || 'NASA ARCHIVE').toUpperCase()}${scaleTag}`, 128, 53);
+    ctx.fillText(`NASA ARCHIVE  ·  ${(data.nasaMission || 'DEEP SPACE').toUpperCase()}${scaleTag}`, 124, 59);
 
-    // Big editorial display planet title
-    ctx.font = '700 66px "Space Grotesk", system-ui, sans-serif';
-    ctx.fillStyle = '#f6f9ff';
-    ctx.fillText(data.name, 48, 124);
+    // Huge bold planet name
+    ctx.font = '700 84px "Space Grotesk", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(data.name, 52, 148);
 
-    ctx.font = '400 24px "Space Grotesk", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(208, 224, 246, 0.78)';
-    ctx.fillText(data.subtitle, 48, 160);
+    // Clear high-contrast subtitle
+    ctx.font = '500 32px "Space Grotesk", system-ui, sans-serif';
+    ctx.fillStyle = '#dcebff';
+    ctx.fillText(data.subtitle, 52, 196);
 
-    // Axial Tilt Graphic Compass Dial (sits neatly left of the top-right ✕ CLOSE button!)
-    this._drawAxialTiltDial(ctx, W - 308, 96, 40, data.axialTiltDeg || 0, accent);
+    // Axial Tilt Dial cleanly left of top-right ✕ CLOSE button
+    this._drawAxialTiltDial(ctx, W - 432, 108, 46, data.axialTiltDeg || 0, accent);
 
-    // Subtle header divider
-    const divGrad = ctx.createLinearGradient(48, 0, W - 48, 0);
-    divGrad.addColorStop(0, this._hexAlpha(accent, 0.55));
-    divGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.14)');
-    divGrad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
-    ctx.strokeStyle = divGrad;
-    ctx.lineWidth = 2;
+    // Crisp header divider
+    ctx.strokeStyle = 'rgba(220, 238, 255, 0.20)';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(48, 186);
-    ctx.lineTo(W - 48, 186);
+    ctx.moveTo(52, 224);
+    ctx.lineTo(W - 52, 224);
     ctx.stroke();
 
-    // 3. LEFT COLUMN: Authentic NASA Space Photography Viewport
-    const imgX = 48;
-    const imgY = 212;
-    const imgW = 472;
-    const imgH = 492;
+    // 3. LEFT COLUMN: Authentic NASA Space Photography Viewport (610 × 796)
+    const imgX = 52;
+    const imgY = 250;
+    const imgW = 610;
+    const imgH = 796;
 
     ctx.save();
-    this._roundRect(ctx, imgX, imgY, imgW, imgH, 22);
+    this._roundRect(ctx, imgX, imgY, imgW, imgH, 24);
     ctx.clip();
 
     ctx.fillStyle = '#050810';
@@ -742,130 +734,99 @@ export class HologramInfoPanel {
       }
       ctx.drawImage(img, sx, sy, sw, sh, imgX, imgY, imgW, imgH);
     } else {
-      ctx.fillStyle = 'rgba(210, 226, 250, 0.55)';
-      ctx.font = '500 20px "JetBrains Mono", monospace';
-      ctx.fillText('LOADING NASA ARCHIVE…', imgX + 100, imgY + imgH / 2);
+      ctx.fillStyle = '#d4e6fc';
+      ctx.font = '600 26px "JetBrains Mono", monospace';
+      ctx.fillText('LOADING NASA PHOTO…', imgX + 120, imgY + imgH / 2);
     }
 
-    // Subtle optical viewfinder corner ticks inside the NASA viewport
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.lineWidth = 2;
-    const vf = 18;
-    const pad = 16;
-    [
-      [imgX + pad, imgY + pad, 1, 1],
-      [imgX + imgW - pad, imgY + pad, -1, 1],
-      [imgX + pad, imgY + imgH - pad, 1, -1],
-      [imgX + imgW - pad, imgY + imgH - pad, -1, -1],
-    ].forEach(([cx, cy, dx, dy]) => {
-      ctx.beginPath();
-      ctx.moveTo(cx + dx * vf, cy);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(cx, cy + dy * vf);
-      ctx.stroke();
-    });
-
-    // Editorial dark gradient caption scrim
-    const scrim = ctx.createLinearGradient(0, imgY + imgH - 148, 0, imgY + imgH);
-    scrim.addColorStop(0, 'rgba(5, 9, 18, 0.0)');
-    scrim.addColorStop(0.45, 'rgba(5, 9, 18, 0.72)');
-    scrim.addColorStop(1, 'rgba(5, 9, 18, 0.96)');
+    // Strong dark gradient scrim for crisp photo caption legibility
+    const scrim = ctx.createLinearGradient(0, imgY + imgH - 210, 0, imgY + imgH);
+    scrim.addColorStop(0, 'rgba(5, 8, 16, 0.0)');
+    scrim.addColorStop(0.38, 'rgba(5, 8, 16, 0.80)');
+    scrim.addColorStop(1, 'rgba(5, 8, 16, 0.98)');
     ctx.fillStyle = scrim;
-    ctx.fillRect(imgX, imgY + imgH - 148, imgW, 148);
+    ctx.fillRect(imgX, imgY + imgH - 210, imgW, 210);
 
     // Photo gallery indicator dots
     const totalPhotos = data.photos?.length || 1;
     for (let i = 0; i < totalPhotos; i++) {
       ctx.beginPath();
-      ctx.arc(imgX + imgW - 26 - (totalPhotos - 1 - i) * 18, imgY + 26, i === this.photoIndex ? 5.5 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = i === this.photoIndex ? accent : 'rgba(255, 255, 255, 0.32)';
+      ctx.arc(imgX + imgW - 32 - (totalPhotos - 1 - i) * 24, imgY + 32, i === this.photoIndex ? 7.5 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = i === this.photoIndex ? accent : 'rgba(255, 255, 255, 0.36)';
       ctx.fill();
     }
 
     if (photo) {
-      ctx.font = '600 16px "JetBrains Mono", monospace';
-      ctx.fillStyle = accent;
-      ctx.fillText(`NASA ARCHIVE  ·  ${photo.nasaId}`, imgX + 20, imgY + imgH - 80);
+      ctx.font = '700 22px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#ffd98e';
+      ctx.fillText(`NASA  ·  ${photo.nasaId}`, imgX + 24, imgY + imgH - 108);
 
-      ctx.font = '600 20px "Space Grotesk", system-ui, sans-serif';
-      ctx.fillStyle = '#f4f8ff';
-      const clipped = photo.title.length > 42 ? photo.title.slice(0, 40) + '…' : photo.title;
-      ctx.fillText(clipped, imgX + 20, imgY + imgH - 48);
+      ctx.font = '700 28px "Space Grotesk", system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      const clipped = photo.title.length > 34 ? photo.title.slice(0, 32) + '…' : photo.title;
+      ctx.fillText(clipped, imgX + 24, imgY + imgH - 64);
 
-      ctx.font = '400 15px "JetBrains Mono", monospace';
-      ctx.fillStyle = 'rgba(190, 210, 236, 0.72)';
+      ctx.font = '500 20px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#d6e6fa';
       ctx.fillText(
-        `${(photo.credit || 'NASA / JPL').slice(0, 38)}${photo.date ? '  ·  ' + photo.date.slice(0, 4) : ''}`,
-        imgX + 20,
-        imgY + imgH - 22
+        `${(photo.credit || 'NASA / JPL').slice(0, 32)}${photo.date ? '  ·  ' + photo.date.slice(0, 4) : ''}`,
+        imgX + 24,
+        imgY + imgH - 26
       );
     }
     ctx.restore();
 
-    // Crisp rim around NASA photo box
-    this._roundRect(ctx, imgX, imgY, imgW, imgH, 22);
-    ctx.strokeStyle = this._hexAlpha(accent, 0.36);
-    ctx.lineWidth = 2;
+    this._roundRect(ctx, imgX, imgY, imgW, imgH, 24);
+    ctx.strokeStyle = this._hexAlpha(accent, 0.48);
+    ctx.lineWidth = 2.6;
     ctx.stroke();
 
-    // 4. RIGHT COLUMN: Switchable Tabbed Immersive Content (OVERVIEW vs SCIENCE)
-    const rightX = 556;
-    const rightW = W - rightX - 48;
+    // 4. RIGHT COLUMN: Large, Ultra-Readable Tabbed Content
+    const rightX = 698;
+    const rightW = W - rightX - 52; // 1130
 
     if (this.activeTab === 'overview') {
-      this._drawOverviewTab(ctx, rightX, 212, rightW, data, science, accent);
+      this._drawOverviewTab(ctx, rightX, 250, rightW, data, science, accent);
     } else {
-      this._drawScienceTab(ctx, rightX, 212, rightW, data, science, accent);
+      this._drawScienceTab(ctx, rightX, 250, rightW, data, science, accent);
     }
 
-    // 5. BOTTOM 3D SPATIAL ACTION BAR (aligned exactly with 3D button hit planes!)
+    // 5. HIGH-CONTRAST 3D ACTION BUTTONS (exact 1:1 with button hit planes)
     for (const btn of this.buttons) {
-      const cx = ((btn.x + this.width / 2) / this.width) * W;
-      const cy = ((this.height / 2 - btn.y) / this.height) * H;
-      const bw = (btn.w / this.width) * W;
-      const bh = (btn.h / this.height) * H;
-      const bx = cx - bw / 2;
-      const by = cy - bh / 2;
-
       const isActiveTab =
         (btn.id === 'tab_overview' && this.activeTab === 'overview') ||
         (btn.id === 'tab_science' && this.activeTab === 'science');
       const isCloseBtn = btn.id === 'close' || btn.id === 'close_top';
       const isSizeBtn = btn.id === 'size_up' || btn.id === 'size_down';
-      const labelText = btn.label;
 
-      this._roundRect(ctx, bx, by, bw, bh, 15);
+      this._roundRect(ctx, btn.px, btn.py, btn.pw, btn.ph, 20);
       if (isCloseBtn) {
-        ctx.fillStyle = btn.id === 'close_top' ? 'rgba(242, 108, 86, 0.26)' : 'rgba(242, 120, 96, 0.18)';
-        ctx.strokeStyle = 'rgba(255, 146, 126, 0.78)';
+        ctx.fillStyle = btn.id === 'close_top' ? 'rgba(242, 108, 86, 0.34)' : 'rgba(242, 120, 96, 0.24)';
+        ctx.strokeStyle = 'rgba(255, 165, 146, 0.92)';
       } else if (isActiveTab) {
-        ctx.fillStyle = this._hexAlpha(accent, 0.28);
-        ctx.strokeStyle = this._hexAlpha(accent, 0.9);
+        ctx.fillStyle = this._hexAlpha(accent, 0.34);
+        ctx.strokeStyle = '#ffffff';
       } else if (isSizeBtn) {
         ctx.fillStyle = this.isPausedContext
-          ? 'rgba(244, 184, 96, 0.22)'
-          : 'rgba(255, 255, 255, 0.03)';
+          ? 'rgba(244, 184, 96, 0.28)'
+          : 'rgba(255, 255, 255, 0.05)';
         ctx.strokeStyle = this.isPausedContext
-          ? 'rgba(255, 212, 138, 0.85)'
-          : 'rgba(180, 200, 230, 0.20)';
+          ? 'rgba(255, 220, 152, 0.92)'
+          : 'rgba(195, 215, 240, 0.26)';
       } else {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-        ctx.strokeStyle = 'rgba(180, 214, 255, 0.36)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+        ctx.strokeStyle = 'rgba(200, 224, 255, 0.52)';
       }
       ctx.fill();
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.8;
       ctx.stroke();
 
-      ctx.font = '700 18px "JetBrains Mono", monospace';
+      ctx.font = '700 26px "JetBrains Mono", monospace';
       ctx.fillStyle =
-        isSizeBtn && !this.isPausedContext
-          ? 'rgba(180, 198, 224, 0.44)'
-          : isActiveTab
-          ? '#ffffff'
-          : 'rgba(235, 244, 255, 0.94)';
+        isSizeBtn && !this.isPausedContext ? 'rgba(190, 210, 236, 0.45)' : '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(labelText, cx, cy + 1);
+      ctx.fillText(btn.label, btn.px + btn.pw / 2, btn.py + btn.ph / 2 + 1);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
     }
@@ -875,79 +836,74 @@ export class HologramInfoPanel {
 
   _drawAxialTiltDial(ctx, cx, cy, r, tiltDeg, accent) {
     ctx.save();
-    // Subtle translucent ring
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(210, 230, 255, 0.20)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(215, 234, 255, 0.32)';
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Vertical reference axis (dashed)
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
     ctx.beginPath();
-    ctx.moveTo(cx, cy - r + 6);
-    ctx.lineTo(cx, cy + r - 6);
+    ctx.moveTo(cx, cy - r + 7);
+    ctx.lineTo(cx, cy + r - 7);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Planet's actual tilted spin axis vector!
     const rad = (tiltDeg * Math.PI) / 180;
-    const dx = Math.sin(rad) * (r - 6);
-    const dy = -Math.cos(rad) * (r - 6);
+    const dx = Math.sin(rad) * (r - 7);
+    const dy = -Math.cos(rad) * (r - 7);
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(cx - dx, cy - dy);
     ctx.lineTo(cx + dx, cy + dy);
     ctx.stroke();
 
-    // North pole indicator dot
     ctx.beginPath();
-    ctx.arc(cx + dx, cy + dy, 4.5, 0, Math.PI * 2);
+    ctx.arc(cx + dx, cy + dy, 6, 0, Math.PI * 2);
     ctx.fillStyle = '#ffe5b0';
     ctx.fill();
 
-    ctx.font = '600 13px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(186, 208, 238, 0.72)';
+    ctx.font = '700 20px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#e4f0ff';
     ctx.textAlign = 'center';
-    ctx.fillText(`TILT ${tiltDeg.toFixed(1)}°`, cx, cy + r + 18);
+    ctx.fillText(`TILT ${tiltDeg.toFixed(1)}°`, cx, cy + r + 26);
     ctx.textAlign = 'left';
     ctx.restore();
   }
 
   _drawOverviewTab(ctx, x, y, w, data, science, accent) {
     // 1. Visual Scale Comparison Bar vs Earth
-    this._roundRect(ctx, x, y, w, 74, 16);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+    this._roundRect(ctx, x, y, w, 96, 20);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.065)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.font = '600 15px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(180, 204, 236, 0.76)';
-    ctx.fillText('SIZE RELATIVE TO EARTH', x + 20, y + 27);
+    ctx.font = '700 22px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#a6d4ff';
+    ctx.fillText('SIZE VS EARTH', x + 26, y + 36);
 
     const ratioTxt =
       data.id === 'earth'
-        ? '1.00× EARTH (REFERENCE)'
+        ? '1.00× EARTH'
         : `${science.earthDiameters}× EARTH DIAMETER`;
-    ctx.font = '700 16px "JetBrains Mono", monospace';
-    ctx.fillStyle = accent;
+    ctx.font = '700 24px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffe4a3';
     ctx.textAlign = 'right';
-    ctx.fillText(ratioTxt, x + w - 20, y + 27);
+    ctx.fillText(ratioTxt, x + w - 26, y + 36);
     ctx.textAlign = 'left';
 
-    // Logarithmic visual bar so both Mercury (0.38x) and the Sun (109x) look clear & informative
-    const barX = x + 20;
-    const barY = y + 44;
-    const barW = w - 40;
-    const barH = 12;
-    this._roundRect(ctx, barX, barY, barW, barH, 6);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    const barX = x + 26;
+    const barY = y + 58;
+    const barW = w - 52;
+    const barH = 16;
+    this._roundRect(ctx, barX, barY, barW, barH, 8);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.fill();
 
     const logFill = THREE.MathUtils.clamp(
@@ -955,14 +911,14 @@ export class HologramInfoPanel {
       0.08,
       1.0
     );
-    this._roundRect(ctx, barX, barY, barW * logFill, barH, 6);
+    this._roundRect(ctx, barX, barY, barW * logFill, barH, 8);
     const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    barGrad.addColorStop(0, this._hexAlpha(accent, 0.72));
+    barGrad.addColorStop(0, this._hexAlpha(accent, 0.85));
     barGrad.addColorStop(1, '#ffe5b0');
     ctx.fillStyle = barGrad;
     ctx.fill();
 
-    // 2. 6-Cell Telemetry Grid
+    // 2. 6-Cell High-Contrast Telemetry Grid (BIG 36px Bold White values!)
     const stats = [
       ['DIAMETER', data.stats.diameter],
       ['SUN DISTANCE', data.stats.distance],
@@ -972,96 +928,93 @@ export class HologramInfoPanel {
       ['MOONS', data.stats.moons],
     ];
 
-    const colW = (w - 18) / 2;
-    const rowH = 84;
-    const gridTop = y + 92;
+    const colW = (w - 22) / 2;
+    const rowH = 122;
+    const gridTop = y + 118;
 
     stats.forEach(([label, val], idx) => {
       const col = idx % 2;
       const row = Math.floor(idx / 2);
-      const bx = x + col * (colW + 18);
-      const by = gridTop + row * (rowH + 14);
+      const bx = x + col * (colW + 22);
+      const by = gridTop + row * (rowH + 18);
 
-      this._roundRect(ctx, bx, by, colW, rowH, 16);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+      this._roundRect(ctx, bx, by, colW, rowH, 20);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.065)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Subtle left accent bar on each telemetry card
-      ctx.fillStyle = this._hexAlpha(accent, 0.75);
-      this._roundRect(ctx, bx + 12, by + 18, 4, rowH - 36, 2);
+      ctx.fillStyle = accent;
+      this._roundRect(ctx, bx + 16, by + 22, 6, rowH - 44, 3);
       ctx.fill();
 
-      ctx.font = '600 14px "JetBrains Mono", monospace';
-      ctx.fillStyle = 'rgba(176, 200, 232, 0.72)';
-      ctx.fillText(label, bx + 26, by + 31);
+      ctx.font = '700 21px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#a6d4ff';
+      ctx.fillText(label, bx + 36, by + 44);
 
-      ctx.font = '600 24px "Space Grotesk", system-ui, sans-serif';
-      ctx.fillStyle = '#f5f9ff';
-      ctx.fillText(val, bx + 26, by + 64);
+      ctx.font = '700 36px "Space Grotesk", system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(val, bx + 36, by + 94);
     });
 
-    // 3. Discovery Story Box
-    const briefY = gridTop + 3 * (rowH + 14) + 6;
-    ctx.font = '600 15px "JetBrains Mono", monospace';
-    ctx.fillStyle = accent;
+    // 3. Large Readable Observatory Brief
+    const briefY = gridTop + 3 * (rowH + 18) + 22;
+    ctx.font = '700 22px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffd98e';
     ctx.fillText('OBSERVATORY BRIEF', x, briefY);
 
-    ctx.font = '400 22px "Space Grotesk", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(232, 241, 255, 0.90)';
-    this._wrapText(ctx, data.fact, x, briefY + 32, w, 31);
+    ctx.font = '500 30px "Space Grotesk", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    this._wrapText(ctx, data.fact, x, briefY + 46, w, 43);
   }
 
   _drawScienceTab(ctx, x, y, w, data, science, accent) {
     // 1. Atmospheric & Bulk Composition Segmented Bar
-    this._roundRect(ctx, x, y, w, 148, 18);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    this._roundRect(ctx, x, y, w, 212, 22);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.065)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.font = '600 15px "JetBrains Mono", monospace';
-    ctx.fillStyle = accent;
-    ctx.fillText('COMPOSITION & ATMOSPHERE', x + 22, y + 32);
+    ctx.font = '700 22px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffd98e';
+    ctx.fillText('COMPOSITION & ATMOSPHERE', x + 28, y + 42);
 
-    ctx.font = '500 20px "Space Grotesk", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(225, 236, 252, 0.88)';
-    ctx.fillText(data.stats.atmosphere, x + 22, y + 62);
+    ctx.font = '600 28px "Space Grotesk", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(data.stats.atmosphere, x + 28, y + 86);
 
-    // Segmented composition bar
-    const segX = x + 22;
-    const segY = y + 82;
-    const segW = w - 44;
-    const segH = 18;
+    const segX = x + 28;
+    const segY = y + 112;
+    const segW = w - 56;
+    const segH = 24;
     let curX = segX;
     for (const part of science.composition) {
-      const pw = Math.max(12, (part.pct / 100) * segW);
-      this._roundRect(ctx, curX, segY, Math.min(pw - 3, segX + segW - curX), segH, 6);
+      const pw = Math.max(16, (part.pct / 100) * segW);
+      this._roundRect(ctx, curX, segY, Math.min(pw - 4, segX + segW - curX), segH, 8);
       ctx.fillStyle = part.color;
       ctx.fill();
       curX += pw;
     }
 
-    // Legend beneath bar
     let legX = segX;
-    ctx.font = '500 15px "JetBrains Mono", monospace';
+    ctx.font = '700 21px "JetBrains Mono", monospace';
     for (const part of science.composition) {
       ctx.beginPath();
-      ctx.arc(legX + 6, segY + 38, 5, 0, Math.PI * 2);
+      ctx.arc(legX + 8, segY + 52, 7, 0, Math.PI * 2);
       ctx.fillStyle = part.color;
       ctx.fill();
-      ctx.fillStyle = 'rgba(220, 234, 252, 0.86)';
+      ctx.fillStyle = '#f2f7ff';
       const txt = `${part.label} ${part.pct}%`;
-      ctx.fillText(txt, legX + 18, segY + 43);
-      legX += ctx.measureText(txt).width + 38;
+      ctx.fillText(txt, legX + 24, segY + 59);
+      legX += ctx.measureText(txt).width + 44;
     }
 
     // 2. Physical Gravity & Escape Velocity cards
-    const pY = y + 170;
-    const colW = (w - 18) / 2;
+    const pY = y + 238;
+    const colW = (w - 22) / 2;
     const phys = [
       ['SURFACE GRAVITY', science.gravity],
       ['ESCAPE VELOCITY', science.escapeVel],
@@ -1071,33 +1024,33 @@ export class HologramInfoPanel {
     phys.forEach(([label, val], idx) => {
       const col = idx % 2;
       const row = Math.floor(idx / 2);
-      const bx = x + col * (colW + 18);
-      const by = pY + row * 96;
-      this._roundRect(ctx, bx, by, colW, 82, 16);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+      const bx = x + col * (colW + 22);
+      const by = pY + row * 140;
+      this._roundRect(ctx, bx, by, colW, 122, 20);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.065)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.font = '600 14px "JetBrains Mono", monospace';
-      ctx.fillStyle = 'rgba(176, 200, 232, 0.72)';
-      ctx.fillText(label, bx + 20, by + 30);
+      ctx.font = '700 21px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#a6d4ff';
+      ctx.fillText(label, bx + 26, by + 44);
 
-      ctx.font = '600 23px "Space Grotesk", system-ui, sans-serif';
-      ctx.fillStyle = '#f5f9ff';
-      ctx.fillText(val, bx + 20, by + 62);
+      ctx.font = '700 34px "Space Grotesk", system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(val, bx + 26, by + 94);
     });
 
     // 3. NASA Exploration Milestone
-    const mY = pY + 210;
-    ctx.font = '600 15px "JetBrains Mono", monospace';
-    ctx.fillStyle = accent;
+    const mY = pY + 306;
+    ctx.font = '700 22px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffd98e';
     ctx.fillText('NASA EXPLORATION MILESTONE', x, mY);
 
-    ctx.font = '400 22px "Space Grotesk", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(232, 241, 255, 0.90)';
-    this._wrapText(ctx, science.milestone, x, mY + 34, w, 32);
+    ctx.font = '500 30px "Space Grotesk", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    this._wrapText(ctx, science.milestone, x, mY + 46, w, 43);
   }
 
   _hexAlpha(hex, alpha) {
@@ -1154,18 +1107,18 @@ export class HologramInfoPanel {
 
     // Compute dynamic, responsive side-by-side placement EVERY FRAME:
     //  - Thrown planet stays 100% completely visible on the LEFT-HAND SIDE
-    //  - Curved Info Panel adapts dynamically on the RIGHT-HAND SIDE with guaranteed zero overlap!
+    //  - Big, readable Curved Info Panel adapts dynamically on the RIGHT-HAND SIDE with zero overlap!
     const anchorPos = this._tmpPlanetPos;
     this._tmpDir.subVectors(anchorPos, this._tmpCamPos);
-    const planetDist = Math.max(0.55, this._tmpDir.length());
+    const planetDist = Math.max(0.75, this._tmpDir.length());
     this._tmpDir.divideScalar(planetDist);
 
     const viewRight = new THREE.Vector3().crossVectors(this._tmpDir, this._tmpUp);
     if (viewRight.lengthSq() < 0.0001) viewRight.set(1, 0, 0);
     else viewRight.normalize();
 
-    // Responsive panel scale adapted to viewer distance
-    const distScale = THREE.MathUtils.clamp(planetDist * 0.56, 0.82, 1.38);
+    // Generous distance-compensated panel scaling so text stays HUGE & crystal-clear even when thrown far!
+    const distScale = THREE.MathUtils.clamp(planetDist * 0.56, 0.96, 1.56);
     const panelHalfWidthWorld = this.width * 0.5 * distScale;
 
     // True live visual radius of THIS specific planet (rings, moons, axis, zoom, pause scale!)
@@ -1174,13 +1127,13 @@ export class HologramInfoPanel {
       : this.activeRecord.data.radius * 1.6;
 
     // Clean dynamic breathing gap so the rightmost edge of planet/rings NEVER touches the panel's left edge
-    const gap = Math.max(0.085, planetVisualR * 0.26);
+    const gap = Math.max(0.10, planetVisualR * 0.28);
     const lateralOffset = planetVisualR + gap + panelHalfWidthWorld;
 
     this.targetPos
       .copy(anchorPos)
       .addScaledVector(viewRight, lateralOffset);
-    this.targetPos.y = THREE.MathUtils.clamp(anchorPos.y + 0.02, 1.06, 1.68);
+    this.targetPos.y = THREE.MathUtils.clamp(anchorPos.y, 1.32, 2.25);
 
     if (!this.initializedPos) {
       this.group.position.copy(this.targetPos);
@@ -1200,21 +1153,14 @@ export class HologramInfoPanel {
 
     // Apply opacities across stereo layers
     this.panelMat.opacity = this.fade;
-    this.backGlowMat.opacity = this.fade * 0.14;
-    this.frameMat.opacity = this.fade * 0.72;
+    this.backGlowMat.opacity = this.fade * 0.12;
+    this.frameMat.opacity = this.fade * 0.76;
     this.bracketMat.opacity = this.fade * 0.88;
-    this.tetherMat.opacity = this.fade * 0.52;
-    this.moteMat.opacity = this.fade * 0.68;
+    this.tetherMat.opacity = this.fade * 0.56;
+    this.moteMat.opacity = this.fade * 0.62;
 
-    // Portal unfurl ring burst
-    if (this.openBurst > 0.01) {
-      const p = 1 - this.openBurst;
-      this.portalRing.visible = true;
-      this.portalRing.scale.setScalar(0.8 + p * 2.1);
-      this.portalMat.opacity = this.openBurst * this.fade * 0.85;
-    } else {
-      this.portalRing.visible = false;
-    }
+    // Keep portal ring hidden so nothing visually clutters behind the readable panel
+    this.portalRing.visible = false;
 
     // Gentle drift on ambient stardust motes around window frame
     const mPos = this.motePoints.geometry.attributes.position;
