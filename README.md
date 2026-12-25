@@ -14,6 +14,7 @@ Live HTTPS URL: **https://vivchinu.github.io/NEWMIX/**
 | **Extended Index Fingertip Poke** | **Select & Ripple Only** — poking any planet triggers a ripple and selects it (for pause-mode sizing) without opening the Info Panel. |
 | **Pause → Select Planet → Resize** | Tap **PAUSE**, poke/select any planet, and tap **`SIZE +` / `SIZE −`** to resize each planet independently. |
 | **Lock / Unlock Solar System Area** | Grabbing while playing automatically locks the solar system's room area (golden perimeter ring); toggle **LOCKED / UNLOCKED** anytime via the button. |
+| **Splash Screen & Interactive Gesture Tutorial** | Launches with an atmospheric splash screen and a 4-step interactive tutorial (2D animated SVG on desktop + live animated curved 3D Tutorial Panel inside Quest 3 MR) illustrating each gesture and how it unfolds in Mixed Reality, with a one-tap **Skip Tutorial** / **Skip (Already Done)** button and automatic completion tracking. |
 
 ## Running Locally
 

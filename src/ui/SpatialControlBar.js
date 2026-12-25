@@ -28,6 +28,7 @@ export class SpatialControlBar {
       { id: 'size_down', label: 'SIZE −', active: false, accent: 'gold' },
       { id: 'size_up', label: 'SIZE +', active: false, accent: 'gold' },
       { id: 'fade', label: 'FADE OUT', active: false },
+      { id: 'tutorial', label: 'TUTORIAL', active: false, accent: 'gold' },
       { id: 'reset', label: 'RESET', active: false },
     ];
 
@@ -35,9 +36,9 @@ export class SpatialControlBar {
   }
 
   _buildDock() {
-    const btnW = 0.114;
+    const btnW = 0.104;
     const btnH = 0.048;
-    const gap = 0.011;
+    const gap = 0.009;
     const totalW = this.buttons.length * btnW + (this.buttons.length - 1) * gap;
     const startX = -totalW / 2 + btnW / 2;
 

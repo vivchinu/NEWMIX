@@ -135,6 +135,7 @@ export class DesktopController {
     if (hit && hit.object.userData?.kind === 'panelButton') {
       this.hologramPanel.triggerButton(hit.object.userData.buttonId);
       this.audio.playButtonClick();
+      this.callbacks.onPanelButtonUsed?.(hit.object.userData.buttonId);
       return;
     }
     if (hit && hit.object.userData?.kind === 'panelBody') {

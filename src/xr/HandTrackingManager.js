@@ -59,6 +59,7 @@ export class HandTrackingManager {
     this.solarSystem = solarSystem;
     this.hologramPanel = hologramPanel;
     this.spatialDock = spatialDock;
+    this.spatialTutorial = null;
     this.audio = audio;
     this.callbacks = callbacks;
 
@@ -407,6 +408,10 @@ export class HandTrackingManager {
     this.controllers.push(ctrlState);
   }
 
+  setSpatialTutorial(tutorialPanel) {
+    this.spatialTutorial = tutorialPanel;
+  }
+
   _fireRayUIButton(h) {
     const now = performance.now();
     if (!h.rayHitButton || now - h.lastRayClickTime < 360) return false;
@@ -414,9 +419,15 @@ export class HandTrackingManager {
     h.consumedPinchForUI = true;
 
     const { kind, buttonId } = h.rayHitButton;
+    if (kind === 'tutorialButton' && this.spatialTutorial) {
+      this.spatialTutorial.triggerButton(buttonId);
+      this.audio.playButtonClick();
+      return true;
+    }
     if (kind === 'panelButton') {
       this.hologramPanel.triggerButton(buttonId);
       this.audio.playButtonClick();
+      this.callbacks.onPanelButtonUsed?.(buttonId);
       return true;
     }
     if (kind === 'dockButton') {
@@ -462,12 +473,13 @@ export class HandTrackingManager {
   }
 
   /**
-   * Raycasts each tracked hand against the 3D Info Panel and 3D Control Dock from up to 8m away.
+   * Raycasts each tracked hand against the 3D Tutorial Panel, 3D Info Panel, and 3D Control Dock from up to 8m away.
    * Displays a crisp laser pointer + surface cursor reticle and lets users pinch-to-click
-   * CLOSE, RETURN, SCIENCE, OVERVIEW, SIZE +, SIZE -, PHOTO, LOCK, PAUSE, etc. from far away!
+   * NEXT, SKIP, CLOSE, RETURN, SCIENCE, OVERVIEW, SIZE +, SIZE -, PHOTO, LOCK, PAUSE, etc. from far away!
    */
   _processHandRaycasting() {
     const uiTargets = [
+      ...(this.spatialTutorial ? this.spatialTutorial.getRaycastTargets() : []),
       ...this.hologramPanel.getRaycastTargets(),
       ...this.spatialDock.getRaycastTargets(),
     ];
@@ -510,6 +522,7 @@ export class HandTrackingManager {
       // Prefer a button hit if ray intersects both a button plane and the backing glass at similar depth
       const btnHit = hits.find(
         (hit) =>
+          hit.object.userData?.kind === 'tutorialButton' ||
           hit.object.userData?.kind === 'panelButton' ||
           hit.object.userData?.kind === 'dockButton'
       );
@@ -534,7 +547,9 @@ export class HandTrackingManager {
       if (btnHit) {
         const { kind, buttonId } = btnHit.object.userData;
         h.rayHitButton = { kind, buttonId };
-        if (kind === 'panelButton') {
+        if (kind === 'tutorialButton' && this.spatialTutorial) {
+          this.spatialTutorial.setButtonHover(buttonId);
+        } else if (kind === 'panelButton') {
           this.hologramPanel.setButtonHover(buttonId);
         } else if (kind === 'dockButton') {
           this.spatialDock.setButtonHover(buttonId);
@@ -625,6 +640,7 @@ export class HandTrackingManager {
     this.raycaster.ray.direction.set(0, 0, -1).applyMatrix4(this.tempMatrix);
 
     const targets = [
+      ...(this.spatialTutorial ? this.spatialTutorial.getRaycastTargets() : []),
       ...this.hologramPanel.getRaycastTargets(),
       ...this.spatialDock.getRaycastTargets(),
       ...this.solarSystem.getInteractiveMeshes(),
@@ -636,14 +652,21 @@ export class HandTrackingManager {
     const hits = this._getControllerHits(ctrlState);
     if (!hits.length) return;
     const btnHit = hits.find(
-      (h) => h.object.userData?.kind === 'panelButton' || h.object.userData?.kind === 'dockButton'
+      (h) =>
+        h.object.userData?.kind === 'tutorialButton' ||
+        h.object.userData?.kind === 'panelButton' ||
+        h.object.userData?.kind === 'dockButton'
     );
     const hitObj = (btnHit || hits[0]).object;
     const { kind, buttonId, bodyId } = hitObj.userData || {};
 
-    if (kind === 'panelButton') {
+    if (kind === 'tutorialButton' && this.spatialTutorial) {
+      this.spatialTutorial.triggerButton(buttonId);
+      this.audio.playButtonClick();
+    } else if (kind === 'panelButton') {
       this.hologramPanel.triggerButton(buttonId);
       this.audio.playButtonClick();
+      this.callbacks.onPanelButtonUsed?.(buttonId);
     } else if (kind === 'dockButton') {
       this.spatialDock.triggerButton(buttonId);
       this.audio.playButtonClick();
@@ -951,6 +974,7 @@ export class HandTrackingManager {
       const ratio = dist / Math.max(0.06, this.twoHandZoom.initialDist);
       const newScale = this.solarSystem.setTargetScale(this.twoHandZoom.initialScale * ratio);
       this.audio.playZoomPulse(this.solarSystem.getNormalizedScale());
+      this.callbacks.onTwoHandZoom?.(newScale);
 
       const posAttr = this.zoomBeam.geometry.attributes.position;
       posAttr.setXYZ(0, h0.middlePinchPoint.x, h0.middlePinchPoint.y, h0.middlePinchPoint.z);
@@ -1134,6 +1158,20 @@ export class HandTrackingManager {
 
       const tip = h.indexTip;
 
+      // 0. Direct close-range poke on 3D Spatial Tutorial buttons
+      const tutBtn = this.spatialTutorial?.checkFingertipPoke(tip);
+      if (tutBtn) {
+        this.spatialTutorial.setButtonHover(tutBtn);
+        const key = `tut:${tutBtn}`;
+        if (now - h.lastPokeTime > 520 || h.lastPokedKey !== key) {
+          h.lastPokeTime = now;
+          h.lastPokedKey = key;
+          this.spatialTutorial.triggerButton(tutBtn);
+          this.audio.playButtonClick();
+        }
+        continue;
+      }
+
       // 1. Direct close-range poke on Info Panel buttons
       const panelBtn = this.hologramPanel.checkFingertipPoke(tip);
       if (panelBtn) {
@@ -1144,6 +1182,7 @@ export class HandTrackingManager {
           h.lastPokedKey = key;
           this.hologramPanel.triggerButton(panelBtn);
           this.audio.playButtonClick();
+          this.callbacks.onPanelButtonUsed?.(panelBtn);
         }
         continue;
       }
@@ -1188,12 +1227,19 @@ export class HandTrackingManager {
       const hits = this._getControllerHits(c);
       if (hits.length) {
         const btnHit = hits.find(
-          (h) => h.object.userData?.kind === 'panelButton' || h.object.userData?.kind === 'dockButton'
+          (h) =>
+            h.object.userData?.kind === 'tutorialButton' ||
+            h.object.userData?.kind === 'panelButton' ||
+            h.object.userData?.kind === 'dockButton'
         );
         const u = (btnHit || hits[0]).object.userData;
-        if (u?.kind === 'panelButton') this.hologramPanel.setButtonHover(u.buttonId);
-        else if (u?.kind === 'dockButton') this.spatialDock.setButtonHover(u.buttonId);
-        else if (u?.kind === 'axis') {
+        if (u?.kind === 'tutorialButton' && this.spatialTutorial) {
+          this.spatialTutorial.setButtonHover(u.buttonId);
+        } else if (u?.kind === 'panelButton') {
+          this.hologramPanel.setButtonHover(u.buttonId);
+        } else if (u?.kind === 'dockButton') {
+          this.spatialDock.setButtonHover(u.buttonId);
+        } else if (u?.kind === 'axis') {
           const r = this.solarSystem.getBodyById(u.bodyId);
           if (r) r.axisHoverLevel = 1.0;
         } else if (u?.kind === 'planet') {
